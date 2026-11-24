@@ -8,6 +8,7 @@ const DB_FILE = path.join(DB_DIR, 'astu_voting.sqlite');
 
 let dbInstance = null;
 let txDepth = 0;
+let databaseHealthy = true;
 
 // Password for every student/judge/candidate account: demo123
 export const DEMO_ACCOUNTS = [
@@ -189,15 +190,24 @@ export function executeQueryOne(sql, params = []) {
 
 export function executeRun(sql, params = []) {
     if (!dbInstance) throw new Error('Database not initialized');
+    if (!databaseHealthy) throw new Error('Database is temporarily unavailable');
     dbInstance.run(sql, params);
     const changes = dbInstance.getRowsModified();
-    if (txDepth === 0) saveDb(dbInstance);
-    return { changes };
+    if (txDepth === 0) {
+        try {
+            saveDb(dbInstance);
+        } catch (err) {
+            databaseHealthy = false;
+            throw err;
+        }
+        return { changes };
+    }
 }
 
 // All-or-nothing group of writes. Saves to disk once, after COMMIT.
 export function runTransaction(fn) {
     if (!dbInstance) throw new Error('Database not initialized');
+    if (!databaseHealthy) throw new Error('Database is temporarily unavailable');
     dbInstance.run('BEGIN');
     txDepth++;
 
@@ -212,7 +222,13 @@ export function runTransaction(fn) {
         throw err;
     }
     txDepth--;
-    saveDb(dbInstance);
+    try {
+        saveDb(dbInstance);
+    }
+    catch (err) {
+        databaseHealthy = false;
+        throw err;
+    }
     return result;
 }
 
