@@ -1,69 +1,91 @@
-// Eligibility.jsx: tells the student if they can vote (green) or not (red).
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { getEligibility, logout } from "../api";
+// Eligibility.jsx: shows if the student can vote, and handles registration.
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { getEligibility, registerForElection } from "../api";
+import { useStatus, formatDate } from "../useStatus";
+import Layout from "../components/Layout";
 
 export default function Eligibility() {
-  const [result, setResult] = useState(null); // null = still loading
+  const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { status } = useStatus();
   const navigate = useNavigate();
 
-  // useEffect runs once when the page opens: ask the server for the result.
-  useEffect(() => {
-    getEligibility()
-      .then(setResult)
-      .catch((err) => setError(err.message));
-  }, []);
+  const load = useCallback(() => {
+    getEligibility().then(setResult).catch((err) => {
+      if (err.status === 401) navigate("/");
+      else setError(err.message);
+    });
+  }, [navigate]);
+  useEffect(load, [load]);
 
-  function signOut() {
-    logout();
-    navigate("/");
+  async function handleRegister() {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await registerForElection();
+      setMsg(r.message);
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
-  if (error) {
+  if (error && !result) return <Layout><div className="card no"><p className="error">{error}</p></div></Layout>;
+  if (!result || !status) return <Layout><div className="card"><p className="muted">Checking your eligibility...</p></div></Layout>;
+
+  if (!result.eligible) {
     return (
-      <main className="page">
-        <div className="card">
-          <p className="error">{error}</p>
-          <button className="btn" onClick={signOut}>Back to sign in</button>
-        </div>
-      </main>
-    );
-  }
-
-  if (!result) {
-    return (
-      <main className="page">
-        <div className="card"><p className="muted">Checking your eligibility...</p></div>
-      </main>
-    );
-  }
-
-  return (
-    <main className="page">
-      {result.eligible ? (
-        <div className="card ok">
-          <h1>You are eligible to vote</h1>
-          {result.has_received_token ? (
-            <p>You already received your voting token. Use it on the ballot page.</p>
-          ) : (
-            <p>Get your anonymous voting token. It is shown only once.</p>
-          )}
-          <button
-            className="btn"
-            onClick={() => navigate(result.has_received_token ? "/ballot" : "/token")}
-          >
-            {result.has_received_token ? "Go to ballot" : "Get my voting token"}
-          </button>
-        </div>
-      ) : (
+      <Layout>
         <div className="card no">
           <h1>You are not eligible to vote</h1>
           <p><strong>Reason:</strong> {result.reason}</p>
           <p className="muted">Contact the registrar or cafeteria office if you think this is a mistake.</p>
         </div>
-      )}
-      <button className="link" onClick={signOut}>Sign out</button>
-    </main>
+      </Layout>
+    );
+  }
+
+  const registered = result.registered_for_election;
+  let body;
+  if (status.phase === "scheduled") {
+    if (registered) {
+      body = <p>You are registered. Your token will be emailed to your student address around <strong>{formatDate(status.registration_deadline)}</strong>.</p>;
+    } else if (status.registration_open) {
+      body = (
+        <>
+          <p>Register before <strong>{formatDate(status.registration_deadline)}</strong> to receive a voting token by email.</p>
+          <button className="btn" onClick={handleRegister} disabled={busy}>{busy ? "Registering..." : "Register as a voter"}</button>
+        </>
+      );
+    } else {
+      body = <p>Registration is closed. You can no longer receive a token for this election.</p>;
+    }
+  } else if (status.phase === "open") {
+    body = registered ? (
+      <>
+        <p>Voting is open. Your token was sent to your student email.</p>
+        <button className="btn" onClick={() => navigate("/token")}>Continue to token check</button>
+      </>
+    ) : (
+      <p>You did not register before the deadline, so you cannot vote in this election.</p>
+    );
+  } else {
+    body = <p>The election is closed. <Link to="/results">See the final results.</Link></p>;
+  }
+
+  return (
+    <Layout>
+      <div className="card ok">
+        <h1>You are eligible to vote</h1>
+        {body}
+        {msg && <p className="success" role="status">{msg}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+      </div>
+    </Layout>
   );
 }
