@@ -15,10 +15,11 @@ import {
 } from './db.js';
 import {
   calculateTotalScore,
-  getAssessmentQuestions,
+  createAssessment,
   isStudentEligible,
   scoreAssessmentAnswers,
   selectSectionWinners,
+  type AssessmentPackage,
   type Gender,
   type RegistrationSubmission,
   type ScoredRegistrant,
@@ -282,8 +283,10 @@ app.post(
       assessment_id: string;
       started_at: number;
       completed_at: number | null;
+      questions_json: string;
+      answer_key_json: string;
     }>(`
-      SELECT assessment_id, started_at, completed_at
+      SELECT assessment_id, started_at, completed_at, questions_json, answer_key_json
       FROM election_assessment_attempts WHERE student_id = ?
     `, [studentId]);
     if (priorAttempt?.completed_at) {
@@ -294,12 +297,33 @@ app.post(
     const db = await getDb();
     const assessmentId = priorAttempt?.assessment_id ?? crypto.randomBytes(32).toString('hex');
     const startedAt = priorAttempt?.started_at ?? Date.now();
+    let assessment: AssessmentPackage;
+    try {
+      assessment = priorAttempt
+        ? {
+          questions: JSON.parse(priorAttempt.questions_json),
+          answerKey: JSON.parse(priorAttempt.answer_key_json)
+        }
+        : createAssessment();
+    } catch (error) {
+      console.error('Unable to load election assessment attempt:', error);
+      res.status(500).json({ error: 'Assessment could not be loaded' });
+      return;
+    }
     if (!priorAttempt) {
       try {
         db.run(`
-          INSERT INTO election_assessment_attempts (student_id, assessment_id, section_id, started_at)
-          VALUES (?, ?, ?, ?)
-        `, [studentId, assessmentId, profile.sectionId, startedAt]);
+          INSERT INTO election_assessment_attempts (
+            student_id, assessment_id, section_id, started_at, questions_json, answer_key_json
+          ) VALUES (?, ?, ?, ?, ?, ?)
+        `, [
+          studentId,
+          assessmentId,
+          profile.sectionId,
+          startedAt,
+          JSON.stringify(assessment.questions),
+          JSON.stringify(assessment.answerKey)
+        ]);
         saveDb(db);
       } catch (error) {
         console.error('Unable to start election assessment:', error);
@@ -313,7 +337,7 @@ app.post(
       sectionId: profile.sectionId,
       startedAt,
       maxTimeMs: 5 * 60 * 1000,
-      questions: getAssessmentQuestions()
+      questions: assessment.questions
     });
   }
 );
@@ -344,8 +368,10 @@ app.post(
       started_at: number;
       completed_at: number | null;
       section_id: string;
+      questions_json: string;
+      answer_key_json: string;
     }>(`
-      SELECT started_at, completed_at, section_id
+      SELECT started_at, completed_at, section_id, questions_json, answer_key_json
       FROM election_assessment_attempts
       WHERE assessment_id = ? AND student_id = ?
     `, [assessmentId, studentId]);
@@ -364,7 +390,11 @@ app.post(
 
     let correctAnswers: number;
     try {
-      correctAnswers = scoreAssessmentAnswers(answers);
+      correctAnswers = scoreAssessmentAnswers(
+        answers,
+        JSON.parse(attempt.questions_json),
+        JSON.parse(attempt.answer_key_json)
+      );
     } catch (error) {
       if (error instanceof RangeError) {
         res.status(400).json({ error: error.message });

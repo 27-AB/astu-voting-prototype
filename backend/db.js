@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
 
-const DB_DIR = path.resolve(process.cwd(), 'data');
+const DB_DIR = path.resolve(process.env.ASTU_DB_DIR || path.join(process.cwd(), 'data'));
 const DB_FILE = path.join(DB_DIR, 'astu_voting.sqlite');
 
 let dbInstance = null;
@@ -146,6 +146,8 @@ function initializeTables(db) {
       assessment_id TEXT NOT NULL UNIQUE,
       section_id TEXT NOT NULL,
       started_at INTEGER NOT NULL,
+      questions_json TEXT NOT NULL DEFAULT '[]',
+      answer_key_json TEXT NOT NULL DEFAULT '{}',
       completed_at INTEGER,
       FOREIGN KEY (student_id) REFERENCES registrar_students(ugr_id)
     );
@@ -161,6 +163,16 @@ function initializeTables(db) {
       FOREIGN KEY (female_anonymous_id) REFERENCES election_registrations(anonymous_id)
     );
   `);
+
+  const assessmentColumns = new Set(
+    db.exec('PRAGMA table_info(election_assessment_attempts)')[0].values.map((row) => row[1])
+  );
+  if (!assessmentColumns.has('questions_json')) {
+    db.run("ALTER TABLE election_assessment_attempts ADD COLUMN questions_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!assessmentColumns.has('answer_key_json')) {
+    db.run("ALTER TABLE election_assessment_attempts ADD COLUMN answer_key_json TEXT NOT NULL DEFAULT '{}'");
+  }
 }
 
 function seedIfEmpty(db) {

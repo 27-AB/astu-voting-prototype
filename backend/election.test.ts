@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   calculateTotalScore,
+  createAssessment,
   getAssessmentQuestions,
   isStudentEligible,
   scoreAssessmentAnswers,
@@ -108,6 +109,23 @@ test('scores answers against the server-owned assessment key and rejects unknown
     () => scoreAssessmentAnswers({ 'team-disagreement': 'made-up-option' }),
     /invalid option/
   );
+});
+
+test('creates assessments with shuffled, opaque option IDs and scores against their private key', () => {
+  const assessment = createAssessment();
+  const correctAnswers = Object.fromEntries(
+    Object.entries(assessment.answerKey)
+  );
+  assert.equal(assessment.questions.length, 10);
+  assert.equal(scoreAssessmentAnswers(
+    correctAnswers,
+    assessment.questions,
+    assessment.answerKey
+  ), 10);
+  for (const question of assessment.questions) {
+    assert.ok(question.options.every((option) => /^[a-f0-9]{24}$/.test(option.id)));
+    assert.ok(question.options.some((option) => option.id === assessment.answerKey[question.id]));
+  }
 });
 
 test('disqualifies disciplinary flags and validates assessment and engagement inputs', () => {

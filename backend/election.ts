@@ -1,3 +1,5 @@
+import { randomBytes, randomInt } from 'node:crypto';
+
 export type Gender = 'M' | 'F';
 
 export interface StudentRecord {
@@ -43,6 +45,10 @@ export interface AssessmentQuestion {
   id: string;
   prompt: string;
   options: { id: string; text: string }[];
+}
+export interface AssessmentPackage {
+  questions: AssessmentQuestion[];
+  answerKey: Record<string, string>;
 }
 
 export const MAX_ASSESSMENT_TIME_MS = 5 * 60 * 1000;
@@ -158,25 +164,61 @@ export function getAssessmentQuestions(): AssessmentQuestion[] {
   }));
 }
 
-export function scoreAssessmentAnswers(answers: unknown): number {
+const defaultQuestions = getAssessmentQuestions();
+const defaultAnswerKey = Object.fromEntries(
+  ASSESSMENT_QUESTIONS.map((question) => [question.id, question.correctOptionId])
+);
+
+export function createAssessment(): AssessmentPackage {
+  const answerKey: Record<string, string> = {};
+  const questions = ASSESSMENT_QUESTIONS.map(({ id, prompt, options, correctOptionId }) => {
+    const shuffledOptions = options.map((option) => ({
+      id: randomBytes(12).toString('hex'),
+      text: option.text,
+      correct: option.id === correctOptionId
+    }));
+    for (let index = shuffledOptions.length - 1; index > 0; index -= 1) {
+      const swapIndex = randomInt(index + 1);
+      [shuffledOptions[index], shuffledOptions[swapIndex]] =
+        [shuffledOptions[swapIndex], shuffledOptions[index]];
+    }
+
+    answerKey[id] = shuffledOptions.find((option) => option.correct)!.id;
+    return {
+      id,
+      prompt,
+      options: shuffledOptions.map(({ id: optionId, text }) => ({
+        id: optionId,
+        text
+      }))
+    };
+  });
+  return { questions, answerKey };
+}
+
+export function scoreAssessmentAnswers(
+  answers: unknown,
+  questions: AssessmentQuestion[] = defaultQuestions,
+  answerKey: Record<string, string> = defaultAnswerKey
+): number {
   if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
     throw new RangeError('answers must be an object keyed by question ID');
   }
   const submittedAnswers = answers as Record<string, unknown>;
-  const allowedQuestionIds = new Set(ASSESSMENT_QUESTIONS.map((question) => question.id));
+  const allowedQuestionIds = new Set(questions.map((question) => question.id));
   if (Object.keys(submittedAnswers).some((questionId) => !allowedQuestionIds.has(questionId))) {
     throw new RangeError('answers contain an unknown question ID');
   }
 
   for (const [questionId, optionId] of Object.entries(submittedAnswers)) {
-    const question = ASSESSMENT_QUESTIONS.find((item) => item.id === questionId);
+    const question = questions.find((item) => item.id === questionId);
     if (typeof optionId !== 'string' || !question?.options.some((option) => option.id === optionId)) {
       throw new RangeError(`answers contain an invalid option for ${questionId}`);
     }
   }
 
-  return ASSESSMENT_QUESTIONS.reduce(
-    (score, question) => score + Number(submittedAnswers[question.id] === question.correctOptionId),
+  return questions.reduce(
+    (score, question) => score + Number(submittedAnswers[question.id] === answerKey[question.id]),
     0
   );
 }
