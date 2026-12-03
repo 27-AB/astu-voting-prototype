@@ -82,6 +82,16 @@ input {
   border-radius: 6px;
 }
 input:focus { outline: 3px solid rgba(31, 63, 122, 0.3); border-color: var(--blue); }
+select,
+textarea {
+  width: 100%;
+  padding: 12px;
+  font: inherit;
+  border: 1px solid #b9c0cf;
+  border-radius: 6px;
+}
+textarea { resize: vertical; }
+input[type="file"] { padding: 8px; }
 
 .btn {
   width: 100%;
@@ -250,3 +260,14 @@ input:focus { outline: 3px solid rgba(31, 63, 122, 0.3); border-color: var(--blu
 .candidate-option > span { display: grid; gap: 4px; }
 .candidate-bio,
 .candidate-proposal { line-height: 1.45; }
+.ballot-candidate { margin: 14px 0; }
+.proposal-pdf {
+  display: block;
+  width: 100%;
+  height: min(72vh, 760px);
+  min-height: 420px;
+  margin: 12px 0;
+  border: 1px solid #d5dae4;
+  border-radius: 6px;
+  background: #f3f5f9;
+}

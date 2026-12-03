@@ -95,7 +95,9 @@ function initializeTables(db) {
       bio TEXT NOT NULL,
       manifesto TEXT NOT NULL,
       department TEXT,
-      photo_url TEXT
+      photo_url TEXT,
+      candidate_student_id TEXT,
+      proposal_pdf BLOB
     );
 
     CREATE TABLE IF NOT EXISTS votes (
@@ -195,6 +197,20 @@ function initializeTables(db) {
   if (!assessmentColumns.has('answer_key_json')) {
     db.run("ALTER TABLE election_assessment_attempts ADD COLUMN answer_key_json TEXT NOT NULL DEFAULT '{}'");
   }
+  const candidateColumns = new Set(
+    db.exec('PRAGMA table_info(candidates)')[0].values.map((row) => row[1])
+  );
+  if (!candidateColumns.has('candidate_student_id')) {
+    db.run('ALTER TABLE candidates ADD COLUMN candidate_student_id TEXT');
+  }
+  if (!candidateColumns.has('proposal_pdf')) {
+    db.run('ALTER TABLE candidates ADD COLUMN proposal_pdf BLOB');
+  }
+  db.run(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_candidates_student_id
+    ON candidates(candidate_student_id)
+    WHERE candidate_student_id IS NOT NULL
+  `);
   db.run('INSERT OR IGNORE INTO poll_settings (id, is_open, updated_at) VALUES (1, 1, ?)', [
     new Date().toISOString()
   ]);

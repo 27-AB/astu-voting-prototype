@@ -7,7 +7,7 @@
   "scripts": {
     "start": "tsx server.ts",
     "dev": "tsx server.ts",
-    "test": "node --import tsx --test election.test.ts"
+    "test": "node --import tsx --test election.test.ts proposal.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

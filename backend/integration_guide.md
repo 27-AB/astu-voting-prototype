@@ -263,6 +263,12 @@ backend stores candidate vote totals without a student ID or token association.
 The admin can close voting only after both judges have submitted a score for every
 candidate. Reopening voting is available to the admin if further voting is required.
 
+Eligible students can submit one candidacy application from the eligibility screen.
+The application includes an optional biography/summary and a required PDF proposal
+up to 4 MB. Judges, voters, and the admin can scroll through an uploaded proposal in
+the embedded PDF viewer. Candidate application identity comes from the authenticated
+registrar account; it is not derived from or connected to voter ballots.
+
 ---
 
 ## 7. Automated Verification

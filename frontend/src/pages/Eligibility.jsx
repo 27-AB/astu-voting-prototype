@@ -65,6 +65,9 @@ export default function Eligibility() {
             <button className="btn secondary" onClick={() => navigate("/representatives")}>
               Open representative selection
             </button>
+            <button className="btn secondary" onClick={() => navigate("/candidate/apply")}>
+              Apply as a candidate
+            </button>
           </div>
         </>
       ) : (

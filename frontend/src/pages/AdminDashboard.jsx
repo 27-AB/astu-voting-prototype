@@ -97,7 +97,17 @@ export default function AdminDashboard() {
               <article className="candidate-card" key={candidate.candidate_id}>
                 <p className="eyebrow">{candidate.position}</p>
                 <h3>{candidate.name}</h3>
-                <p>{candidate.proposal || "No proposal has been provided."}</p>
+                {candidate.proposal && <p>{candidate.proposal}</p>}
+                {candidate.proposalUrl ? (
+                  <iframe
+                    className="proposal-pdf"
+                    src={candidate.proposalUrl}
+                    title={`${candidate.name}'s ${candidate.position} proposal PDF`}
+                    loading="lazy"
+                  />
+                ) : (
+                  <p className="notice">No PDF proposal has been uploaded for this candidate yet.</p>
+                )}
                 <p><strong>Anonymous votes:</strong> {candidate.votes} ({(candidate.voteShare * 100).toFixed(1)}% of position votes)</p>
                 <p>
                   <strong>Judge scores:</strong>{" "}

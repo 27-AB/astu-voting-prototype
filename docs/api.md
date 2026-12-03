@@ -146,8 +146,8 @@ Errors:
 ```
 
 ### GET /api/candidates
-Public endpoint. Returns candidate proposals without any voter identity or judge
-score data. Success (200):
+Public endpoint. Returns candidate information and whether a proposal PDF is
+available, without any voter identity or judge score data. Success (200):
 ```json
 [
   {
@@ -155,10 +155,34 @@ score data. Success (200):
     "name": "Candidate Name",
     "position": "President",
     "bio": "Short bio text",
-    "manifesto": "Manifesto text"
+    "manifesto": "Optional summary",
+    "proposalAvailable": true,
+    "proposalUrl": "/api/candidates/1/proposal"
   }
 ]
 ```
+
+### POST /api/candidates/apply
+Needs an eligible student login. The server takes the candidate's display name and
+department from the registrar record; students cannot submit applications for
+another identity. One application per student is allowed while applications are
+open. Upload the proposal as base64-encoded PDF data no larger than 4 MB:
+```json
+{
+  "position": "President",
+  "bio": "Optional candidate biography",
+  "manifesto": "Optional short summary",
+  "proposalPdfBase64": "JVBERi0xLjQK..."
+}
+```
+
+### GET /api/candidates/:id/proposal
+Public inline `application/pdf` response for judges and voters to read and scroll.
+The PDF is served without any link to a voter identity.
+
+### GET /api/candidates/my-application
+Needs a student login. Returns only the authenticated student's own application
+status and PDF URL.
 
 ### GET /api/poll/status
 Public endpoint. Returns whether students can currently cast ballots:
@@ -344,8 +368,9 @@ The electoral board can finalize the section from `/representatives/admin`.
 These are synthetic demo accounts for testing and must not be used as real student
 credentials.
 
-Admin dashboard: `/admin`. Judge dashboard: `/judges`. Candidate proposals are
-public at `/api/candidates`; ballots are anonymous. The administrator cannot access
+Admin dashboard: `/admin`. Judge dashboard: `/judges`. After signing in, an eligible
+student can apply at `/candidate/apply` and upload a PDF (maximum 4 MB).
+Candidate proposals are public at `/api/candidates`; ballots are anonymous. The administrator cannot access
 judge-only scoring actions, and judges cannot open or close voting.
 
 ---

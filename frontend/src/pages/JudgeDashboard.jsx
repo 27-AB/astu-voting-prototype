@@ -111,7 +111,17 @@ export default function JudgeDashboard() {
                   <p className="eyebrow">{candidate.position}</p>
                   <h2>{candidate.name}</h2>
                   {candidate.bio && <p className="muted">{candidate.bio}</p>}
-                  <p>{candidate.manifesto || "No proposal has been provided."}</p>
+                  {candidate.manifesto && <p>{candidate.manifesto}</p>}
+                  {candidate.proposalUrl ? (
+                    <iframe
+                      className="proposal-pdf"
+                      src={candidate.proposalUrl}
+                      title={`${candidate.name}'s ${candidate.position} proposal PDF`}
+                      loading="lazy"
+                    />
+                  ) : (
+                    <p className="notice">No PDF proposal has been uploaded for this candidate yet.</p>
+                  )}
                   <label htmlFor={`score-${candidate.id}`}>Score out of 20</label>
                   <div className="score-entry">
                     <input

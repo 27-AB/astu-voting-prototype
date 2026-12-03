@@ -26,6 +26,7 @@ import {
   type ScoredRegistrant,
   type StudentRecord as ElectionStudentRecord
 } from './election.js';
+import { decodeProposalPdf } from './proposal.js';
 
 // ---------- Types ----------
 interface StudentRecord {
@@ -72,7 +73,7 @@ const FRONTEND_DIST_DIR = path.resolve(
 );
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '6mb' }));
 
 // ---------- In-memory sessions ----------
 const studentSessions = new Map<string, { ugr_id: string; createdAt: number }>();
@@ -701,11 +702,160 @@ app.post('/api/token', requireStudentAuth, rateLimiter(5, 60000), (req: Request,
 // ==========================================
 
 // GET /api/candidates
-app.get('/api/candidates', (_req: Request, res: Response) => {
-  const candidates = executeQuery<CandidateRecord>(
-    'SELECT id, name, position, bio, manifesto FROM candidates ORDER BY position ASC, name ASC'
+app.post('/api/candidates/apply', requireStudentAuth, (req: Request, res: Response) => {
+  const studentId = (req as any).studentUgrId as string;
+  const profile = loadElectionProfile(studentId);
+  if (!profile) {
+    res.status(404).json({ error: 'Student record not found' });
+    return;
+  }
+  if (!isStudentEligible(profile)) {
+    res.status(403).json({ error: 'Only students who meet election eligibility requirements may apply' });
+    return;
+  }
+  if (!profile.hasZeroDisciplinaryFlags) {
+    res.status(403).json({ error: 'Applications are unavailable due to disciplinary flags' });
+    return;
+  }
+  if (!isPollOpen()) {
+    res.status(409).json({ error: 'Candidate applications are closed' });
+    return;
+  }
+
+  const { position, bio = '', manifesto = '', proposalPdfBase64 } = req.body || {};
+  if (typeof position !== 'string' || !position.trim()) {
+    res.status(400).json({ error: 'A candidate position is required' });
+    return;
+  }
+  if (typeof bio !== 'string' || bio.length > 2000 || typeof manifesto !== 'string' || manifesto.length > 5000) {
+    res.status(400).json({ error: 'Candidate biography or summary is invalid' });
+    return;
+  }
+  const availablePosition = executeQueryOne<{ position: string }>(
+    'SELECT position FROM candidates WHERE position = ? LIMIT 1',
+    [position.trim()]
   );
-  res.json(candidates);
+  if (!availablePosition) {
+    res.status(400).json({ error: 'Select a position currently listed for this election' });
+    return;
+  }
+  if (executeQueryOne('SELECT id FROM candidates WHERE candidate_student_id = ?', [studentId])) {
+    res.status(409).json({ error: 'You have already submitted a candidate application' });
+    return;
+  }
+  let proposalPdf: Uint8Array;
+  try {
+    proposalPdf = decodeProposalPdf(proposalPdfBase64);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    throw error;
+  }
+
+  const student = executeQueryOne<{ name: string; department: string }>(
+    'SELECT name, department FROM registrar_students WHERE ugr_id = ?',
+    [studentId]
+  );
+  if (!student) {
+    res.status(404).json({ error: 'Student record not found' });
+    return;
+  }
+  executeRun(`
+    INSERT INTO candidates (
+      name, position, bio, manifesto, department, candidate_student_id, proposal_pdf
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `, [
+    student.name,
+    position.trim(),
+    bio.trim(),
+    manifesto.trim(),
+    student.department,
+    studentId,
+    proposalPdf
+  ]);
+  const id = executeQueryOne<{ id: number }>(
+    'SELECT id FROM candidates WHERE candidate_student_id = ?',
+    [studentId]
+  )!.id;
+  res.status(201).json({
+    id,
+    name: student.name,
+    position: position.trim(),
+    proposalAvailable: true,
+    proposalUrl: `/api/candidates/${id}/proposal`
+  });
+});
+
+app.get('/api/candidates/my-application', requireStudentAuth, (req: Request, res: Response) => {
+  const studentId = (req as any).studentUgrId as string;
+  const application = executeQueryOne<{
+    id: number;
+    name: string;
+    position: string;
+    proposalAvailable: number;
+  }>(`
+    SELECT id, name, position, (proposal_pdf IS NOT NULL) AS proposalAvailable
+    FROM candidates
+    WHERE candidate_student_id = ?
+  `, [studentId]);
+  if (!application) {
+    res.json({ submitted: false });
+    return;
+  }
+  res.json({
+    submitted: true,
+    id: application.id,
+    name: application.name,
+    position: application.position,
+    proposalAvailable: application.proposalAvailable === 1,
+    proposalUrl: application.proposalAvailable
+      ? `/api/candidates/${application.id}/proposal`
+      : null
+  });
+});
+
+app.get('/api/candidates/:id/proposal', (req: Request, res: Response) => {
+  const candidateId = Number(req.params.id);
+  if (!Number.isInteger(candidateId) || candidateId <= 0) {
+    res.status(400).json({ error: 'A valid candidate ID is required' });
+    return;
+  }
+  const candidate = executeQueryOne<{ proposal_pdf: Uint8Array | null }>(
+    'SELECT proposal_pdf FROM candidates WHERE id = ?',
+    [candidateId]
+  );
+  if (!candidate) {
+    res.status(404).json({ error: 'Candidate does not exist' });
+    return;
+  }
+  if (!candidate.proposal_pdf) {
+    res.status(404).json({ error: 'This candidate has not uploaded a PDF proposal' });
+    return;
+  }
+  res.set({
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename="candidate-${candidateId}-proposal.pdf"`,
+    'Content-Length': String(candidate.proposal_pdf.length),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'public, max-age=300'
+  });
+  res.end(Buffer.from(candidate.proposal_pdf));
+});
+
+app.get('/api/candidates', (_req: Request, res: Response) => {
+  const candidates = executeQuery<CandidateRecord & { proposalAvailable: number }>(`
+    SELECT id, name, position, bio, manifesto,
+      (proposal_pdf IS NOT NULL) AS proposalAvailable
+    FROM candidates
+    ORDER BY position ASC, name ASC
+  `);
+  res.json(candidates.map((candidate) => ({
+    ...candidate,
+    proposalAvailable: candidate.proposalAvailable === 1,
+    proposalUrl: candidate.proposalAvailable ? `/api/candidates/${candidate.id}/proposal` : null
+  })));
 });
 
 app.get('/api/poll/status', (_req: Request, res: Response) => {
@@ -863,14 +1013,22 @@ app.get('/api/judge/candidates', requireJudgeAuth, (req: Request, res: Response)
     bio: string;
     manifesto: string;
     score: number | null;
+    proposalAvailable: number;
   }>(`
-    SELECT c.id, c.name, c.position, c.bio, c.manifesto, s.score
+    SELECT c.id, c.name, c.position, c.bio, c.manifesto, s.score,
+      (c.proposal_pdf IS NOT NULL) AS proposalAvailable
     FROM candidates c
     LEFT JOIN candidate_judge_scores s
       ON s.candidate_id = c.id AND s.judge_username = ?
     ORDER BY c.position ASC, c.name ASC
   `, [judge.username]);
-  res.json(candidates);
+  res.json(candidates.map((candidate) => ({
+    ...candidate,
+    proposalAvailable: candidate.proposalAvailable === 1,
+    proposalUrl: candidate.proposalAvailable
+      ? `/api/candidates/${candidate.id}/proposal`
+      : null
+  })));
 });
 
 app.post('/api/judge/candidates/:id/score', requireJudgeAuth, (req: Request, res: Response) => {
@@ -1038,9 +1196,12 @@ app.get('/api/admin/results', requireAdminAuth, (_req: Request, res: Response) =
     name: string;
     position: string;
     manifesto: string;
+    proposalAvailable: number;
     vote_count: number;
   }>(`
-    SELECT c.id, c.name, c.position, c.manifesto, COUNT(v.id) as vote_count
+    SELECT c.id, c.name, c.position, c.manifesto,
+      (c.proposal_pdf IS NOT NULL) AS proposalAvailable,
+      COUNT(v.id) as vote_count
     FROM candidates c
     LEFT JOIN votes v ON c.id = v.candidate_id
     GROUP BY c.id
@@ -1083,6 +1244,10 @@ app.get('/api/admin/results', requireAdminAuth, (_req: Request, res: Response) =
       name: candidate.name,
       position: candidate.position,
       proposal: candidate.manifesto,
+      proposalAvailable: candidate.proposalAvailable === 1,
+      proposalUrl: candidate.proposalAvailable
+        ? `/api/candidates/${candidate.id}/proposal`
+        : null,
       votes: candidate.vote_count,
       voteShare,
       judgeScores: {
@@ -1149,6 +1314,10 @@ app.use((error: Error & { type?: string }, _req: Request, res: Response, next: N
   }
   if (error.type === 'entity.parse.failed') {
     res.status(400).json({ error: 'Request body must contain valid JSON' });
+    return;
+  }
+  if (error.type === 'entity.too.large') {
+    res.status(413).json({ error: 'Request body is too large; proposal PDFs must not exceed 4 MB' });
     return;
   }
   console.error('Unhandled API error:', error);

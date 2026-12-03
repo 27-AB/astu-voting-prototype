@@ -8,6 +8,7 @@ import RepresentativeAdmin from "./pages/RepresentativeAdmin";
 import Ballot from "./pages/Ballot";
 import AdminDashboard from "./pages/AdminDashboard";
 import JudgeDashboard from "./pages/JudgeDashboard";
+import CandidateApplication from "./pages/CandidateApplication";
 
 export default function App() {
   return (
@@ -18,6 +19,7 @@ export default function App() {
         <Route path="/eligibility" element={<Eligibility />} />
         <Route path="/token" element={<Token />} />
         <Route path="/ballot" element={<Ballot />} />
+        <Route path="/candidate/apply" element={<CandidateApplication />} />
         <Route path="/representatives" element={<RepresentativeSelection />} />
         <Route path="/representatives/admin" element={<RepresentativeAdmin />} />
         <Route path="/admin" element={<AdminDashboard />} />

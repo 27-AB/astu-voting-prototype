@@ -78,20 +78,32 @@ export default function Ballot() {
               <fieldset className="candidate-position" key={position}>
                 <legend>{position}</legend>
                 {candidates.filter((candidate) => candidate.position === position).map((candidate) => (
-                  <label className="candidate-option" key={candidate.id}>
-                    <input
-                      type="radio"
-                      name={`position-${position}`}
-                      value={candidate.id}
-                      checked={String(selected[position] || "") === String(candidate.id)}
-                      onChange={() => setSelected((current) => ({ ...current, [position]: candidate.id }))}
-                    />
-                    <span>
-                      <strong>{candidate.name}</strong>
-                      {candidate.bio && <span className="muted candidate-bio">{candidate.bio}</span>}
-                      {candidate.manifesto && <span className="candidate-proposal">{candidate.manifesto}</span>}
-                    </span>
-                  </label>
+                  <article className="ballot-candidate" key={candidate.id}>
+                    <label className="candidate-option">
+                      <input
+                        type="radio"
+                        name={`position-${position}`}
+                        value={candidate.id}
+                        checked={String(selected[position] || "") === String(candidate.id)}
+                        onChange={() => setSelected((current) => ({ ...current, [position]: candidate.id }))}
+                      />
+                      <span>
+                        <strong>{candidate.name}</strong>
+                        {candidate.bio && <span className="muted candidate-bio">{candidate.bio}</span>}
+                        {candidate.manifesto && <span className="candidate-proposal">{candidate.manifesto}</span>}
+                      </span>
+                    </label>
+                    {candidate.proposalUrl ? (
+                      <iframe
+                        className="proposal-pdf"
+                        src={candidate.proposalUrl}
+                        title={`${candidate.name}'s ${candidate.position} proposal PDF`}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <p className="notice">This candidate has not uploaded a PDF proposal.</p>
+                    )}
+                  </article>
                 ))}
               </fieldset>
             ))}

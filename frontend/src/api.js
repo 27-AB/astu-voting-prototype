@@ -166,6 +166,14 @@ export async function getCandidates() {
   return request("/api/candidates");
 }
 
+export async function getMyCandidateApplication() {
+  return request("/api/candidates/my-application", "GET", null, "student_token");
+}
+
+export async function submitCandidateApplication(application) {
+  return request("/api/candidates/apply", "POST", application, "student_token");
+}
+
 export async function castVote(token, candidate_id) {
   if (USE_MOCK) {
     await wait();
