@@ -139,3 +139,70 @@ CREATE TABLE admin_users (
     role TEXT NOT NULL DEFAULT 'electoral_board'
 );
 ```
+
+---
+
+## Class-Level Representative Selection
+
+The class-level selection uses separate tables so election pool queries do not join
+student identities. The trusted student-services feed must populate
+`election_student_records` for each student before registration is available. It
+contains the verified gender, section, attendance, disciplinary status, and
+engagement counts; CGPA and cafeteria status continue to come from
+`registrar_students` and `cafeteria_records`.
+
+`election_registrations` contains a randomly generated anonymous ID, section,
+gender, assessment result, registration time, and score. It has no student ID or
+name. `election_registration_identity` is the restricted server-side identity map,
+keyed by anonymous ID and held outside public pool/selection queries. Only the
+finalization endpoint may return identity-map data, and it loads records for the two
+selected anonymous IDs only.
+
+```sql
+CREATE TABLE election_student_records (
+    student_id TEXT PRIMARY KEY REFERENCES registrar_students(ugr_id),
+    gender TEXT NOT NULL CHECK (gender IN ('M', 'F')),
+    section_id TEXT NOT NULL,
+    attendance_pct REAL NOT NULL CHECK (attendance_pct BETWEEN 0 AND 100),
+    has_zero_disciplinary_flags INTEGER NOT NULL CHECK (has_zero_disciplinary_flags IN (0, 1)),
+    library_checkins INTEGER NOT NULL CHECK (library_checkins >= 0),
+    campus_event_checkins INTEGER NOT NULL CHECK (campus_event_checkins >= 0)
+);
+
+CREATE TABLE election_registrations (
+    anonymous_id TEXT PRIMARY KEY,
+    section_id TEXT NOT NULL,
+    gender TEXT NOT NULL CHECK (gender IN ('M', 'F')),
+    attendance_pct REAL NOT NULL,
+    correct_answers INTEGER NOT NULL,
+    completion_time_ms REAL NOT NULL,
+    registered_at TEXT NOT NULL,
+    total_score REAL NOT NULL
+);
+
+CREATE TABLE election_registration_identity (
+    anonymous_id TEXT PRIMARY KEY REFERENCES election_registrations(anonymous_id),
+    student_id TEXT NOT NULL UNIQUE REFERENCES registrar_students(ugr_id),
+    full_name TEXT NOT NULL
+);
+
+CREATE TABLE election_section_selections (
+    section_id TEXT PRIMARY KEY,
+    male_anonymous_id TEXT REFERENCES election_registrations(anonymous_id),
+    female_anonymous_id TEXT REFERENCES election_registrations(anonymous_id),
+    total_male_registered INTEGER NOT NULL,
+    total_female_registered INTEGER NOT NULL,
+    finalized_at TEXT NOT NULL
+);
+```
+
+Students are eligible only if cafeteria access is active and CGPA is strictly greater
+than 3.00 for men or 2.74 for women. CGPA is not stored with the election registration
+and is never part of scoring or tie-breaking. Registrants with disciplinary flags are
+disqualified. Engagement uses 2 points per check-in for the first five check-ins and
+0.5 points per subsequent check-in, capped at 20 points total across both activities.
+Scoring is attendance (up to 40 points), assessment accuracy (up to 30), assessment
+speed (up to 10 within a five-minute window), and engagement (up to 20). Exact score
+ties use correct answers descending, completion time ascending, attendance descending,
+and registration time ascending. Finalized section selections are immutable, and
+registration closes when a section is finalized.

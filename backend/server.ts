@@ -2,14 +2,26 @@ import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcryptjs';
 import {
   getDb,
   executeQuery,
   executeQueryOne,
   executeRun,
-  performRollover
+  performRollover,
+  saveDb
 } from './db.js';
+import {
+  calculateTotalScore,
+  isStudentEligible,
+  selectSectionWinners,
+  type Gender,
+  type RegistrationSubmission,
+  type ScoredRegistrant,
+  type StudentRecord as ElectionStudentRecord
+} from './election.js';
 
 // ---------- Types ----------
 interface StudentRecord {
@@ -44,6 +56,10 @@ interface AdminUserRecord {
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const FRONTEND_DIST_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../frontend/dist'
+);
 
 app.use(cors());
 app.use(express.json());
@@ -113,6 +129,259 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
   (req as any).adminUser = session;
   next();
 }
+
+function loadScoredRegistrant(anonymousId: string | null): ScoredRegistrant | null {
+  if (!anonymousId) return null;
+  return executeQueryOne<ScoredRegistrant>(`
+    SELECT
+      r.anonymous_id AS anonymousId,
+      i.student_id AS studentId,
+      i.full_name AS fullName,
+      r.section_id AS sectionId,
+      r.gender AS gender,
+      r.attendance_pct AS attendancePct,
+      r.correct_answers AS correctAnswers,
+      r.completion_time_ms AS completionTimeMs,
+      r.registered_at AS registeredAt,
+      r.total_score AS totalScore
+    FROM election_registrations r
+    JOIN election_registration_identity i ON i.anonymous_id = r.anonymous_id
+    WHERE r.anonymous_id = ?
+  `, [anonymousId]);
+}
+
+function loadFinalizedSelection(sectionId: string) {
+  const saved = executeQueryOne<{
+    male_anonymous_id: string | null;
+    female_anonymous_id: string | null;
+    total_male_registered: number;
+    total_female_registered: number;
+  }>(`
+    SELECT male_anonymous_id, female_anonymous_id,
+      total_male_registered, total_female_registered
+    FROM election_section_selections
+    WHERE section_id = ?
+  `, [sectionId]);
+  if (!saved) return null;
+
+  return {
+    maleWinner: loadScoredRegistrant(saved.male_anonymous_id),
+    femaleWinner: loadScoredRegistrant(saved.female_anonymous_id),
+    totalMaleRegistered: saved.total_male_registered,
+    totalFemaleRegistered: saved.total_female_registered
+  };
+}
+
+// POST /api/election/register
+app.post(
+  '/api/election/register',
+  requireStudentAuth,
+  rateLimiter(5, 60000),
+  async (req: Request, res: Response) => {
+    const studentId = (req as any).studentUgrId as string;
+    const profile = executeQueryOne<{
+      studentId: string;
+      fullName: string;
+      cgpa: number;
+      gender: Gender;
+      sectionId: string;
+      isCafeteriaUser: number | null;
+      attendancePct: number;
+      hasZeroDisciplinaryFlags: number;
+      libraryCheckins: number;
+      campusEventCheckins: number;
+    }>(`
+      SELECT
+        s.ugr_id AS studentId,
+        s.name AS fullName,
+        s.cgpa AS cgpa,
+        e.gender AS gender,
+        e.section_id AS sectionId,
+        c.is_active AS isCafeteriaUser,
+        e.attendance_pct AS attendancePct,
+        e.has_zero_disciplinary_flags AS hasZeroDisciplinaryFlags,
+        e.library_checkins AS libraryCheckins,
+        e.campus_event_checkins AS campusEventCheckins
+      FROM registrar_students s
+      JOIN election_student_records e ON e.student_id = s.ugr_id
+      LEFT JOIN cafeteria_records c ON c.ugr_id = s.ugr_id
+      WHERE s.ugr_id = ?
+    `, [studentId]);
+
+    if (!profile) {
+      res.status(404).json({ error: 'Required registrar and student-services records were not found' });
+      return;
+    }
+
+    const student: ElectionStudentRecord = {
+      studentId: profile.studentId,
+      fullName: profile.fullName,
+      cgpa: profile.cgpa,
+      gender: profile.gender,
+      sectionId: profile.sectionId,
+      isCafeteriaUser: profile.isCafeteriaUser === 1
+    };
+    if (!isStudentEligible(student)) {
+      res.status(403).json({ error: 'You are not eligible to register for this selection' });
+      return;
+    }
+
+    const { correctAnswers, completionTimeMs } = req.body || {};
+    const submission: RegistrationSubmission = {
+      sectionId: student.sectionId,
+      attendancePct: profile.attendancePct,
+      correctAnswers,
+      completionTimeMs,
+      hasZeroDisciplinaryFlags: profile.hasZeroDisciplinaryFlags === 1,
+      libraryCheckins: profile.libraryCheckins,
+      campusEventCheckins: profile.campusEventCheckins
+    };
+
+    let totalScore: number;
+    try {
+      totalScore = calculateTotalScore(submission);
+    } catch (error) {
+      if (error instanceof RangeError &&
+          error.message === 'Registrants with disciplinary flags are not eligible') {
+        res.status(403).json({ error: 'Registration is unavailable due to disciplinary flags' });
+        return;
+      }
+      if (error instanceof RangeError) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+
+    const anonymousId = crypto.randomBytes(32).toString('hex');
+    const registeredAt = new Date().toISOString();
+    const db = await getDb();
+    let transactionOpen = false;
+    try {
+      db.run('BEGIN IMMEDIATE');
+      transactionOpen = true;
+
+      if (executeQueryOne('SELECT 1 FROM election_registration_identity WHERE student_id = ?', [studentId])) {
+        db.run('ROLLBACK');
+        transactionOpen = false;
+        res.status(409).json({ error: 'You have already registered' });
+        return;
+      }
+      if (executeQueryOne('SELECT 1 FROM election_section_selections WHERE section_id = ?', [student.sectionId])) {
+        db.run('ROLLBACK');
+        transactionOpen = false;
+        res.status(409).json({ error: 'Registration for this section is closed' });
+        return;
+      }
+
+      db.run(`
+        INSERT INTO election_registrations (
+          anonymous_id, section_id, gender, attendance_pct, correct_answers,
+          completion_time_ms, registered_at, total_score
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        anonymousId,
+        student.sectionId,
+        student.gender,
+        submission.attendancePct,
+        submission.correctAnswers,
+        submission.completionTimeMs,
+        registeredAt,
+        totalScore
+      ]);
+      db.run(`
+        INSERT INTO election_registration_identity (anonymous_id, student_id, full_name)
+        VALUES (?, ?, ?)
+      `, [anonymousId, studentId, student.fullName]);
+      db.run('COMMIT');
+      transactionOpen = false;
+      saveDb(db);
+      res.status(201).json({
+        anonymousId,
+        sectionId: student.sectionId,
+        totalScore
+      });
+    } catch (error) {
+      if (transactionOpen) db.run('ROLLBACK');
+      console.error('Election registration failed:', error);
+      res.status(500).json({ error: 'Registration could not be completed' });
+    }
+  }
+);
+
+// POST /api/election/sections/:sectionId/finalize
+app.post(
+  '/api/election/sections/:sectionId/finalize',
+  requireAdminAuth,
+  async (req: Request, res: Response) => {
+    const sectionId = req.params.sectionId.trim();
+    if (!sectionId || sectionId.length > 128) {
+      res.status(400).json({ error: 'A valid sectionId is required' });
+      return;
+    }
+
+    const alreadyFinalized = loadFinalizedSelection(sectionId);
+    if (alreadyFinalized) {
+      res.json(alreadyFinalized);
+      return;
+    }
+
+    const db = await getDb();
+    let transactionOpen = false;
+    try {
+      db.run('BEGIN IMMEDIATE');
+      transactionOpen = true;
+
+      const currentSelection = loadFinalizedSelection(sectionId);
+      if (currentSelection) {
+        db.run('COMMIT');
+        transactionOpen = false;
+        res.json(currentSelection);
+        return;
+      }
+
+      const registrants = executeQuery<ScoredRegistrant>(`
+        SELECT
+          r.anonymous_id AS anonymousId,
+          i.student_id AS studentId,
+          i.full_name AS fullName,
+          r.section_id AS sectionId,
+          r.gender AS gender,
+          r.attendance_pct AS attendancePct,
+          r.correct_answers AS correctAnswers,
+          r.completion_time_ms AS completionTimeMs,
+          r.registered_at AS registeredAt,
+          r.total_score AS totalScore
+        FROM election_registrations r
+        JOIN election_registration_identity i ON i.anonymous_id = r.anonymous_id
+        WHERE r.section_id = ?
+      `, [sectionId]);
+      const selection = selectSectionWinners(sectionId, registrants);
+
+      db.run(`
+        INSERT INTO election_section_selections (
+          section_id, male_anonymous_id, female_anonymous_id,
+          total_male_registered, total_female_registered, finalized_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `, [
+        sectionId,
+        selection.maleWinner?.anonymousId ?? null,
+        selection.femaleWinner?.anonymousId ?? null,
+        selection.totalMaleRegistered,
+        selection.totalFemaleRegistered,
+        new Date().toISOString()
+      ]);
+      db.run('COMMIT');
+      transactionOpen = false;
+      saveDb(db);
+      res.json(selection);
+    } catch (error) {
+      if (transactionOpen) db.run('ROLLBACK');
+      console.error('Election finalization failed:', error);
+      res.status(500).json({ error: 'Section selection could not be finalized' });
+    }
+  }
+);
 
 // ==========================================
 // 1. STUDENT ENDPOINTS
@@ -464,6 +733,26 @@ app.post('/api/admin/rollover', requireAdminAuth, (_req: Request, res: Response)
   } catch (err: any) {
     res.status(500).json({ error: 'Rollover failed: ' + err.message });
   }
+});
+
+app.use(express.static(FRONTEND_DIST_DIR));
+app.get('*', (_req: Request, res: Response, next: NextFunction) => {
+  res.sendFile(path.join(FRONTEND_DIST_DIR, 'index.html'), (error) => {
+    if (error) next(error);
+  });
+});
+
+app.use((error: Error & { type?: string }, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+  if (error.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'Request body must contain valid JSON' });
+    return;
+  }
+  console.error('Unhandled API error:', error);
+  res.status(500).json({ error: 'Internal server error' });
 });
 
 // ---------- Start ----------

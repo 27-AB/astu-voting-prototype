@@ -6,7 +6,10 @@
 // =====================================================================
 
 export const USE_MOCK = false;
-const BASE_URL = "http://localhost:3000";
+const configuredApiUrl = import.meta.env.VITE_API_BASE_URL;
+const BASE_URL = configuredApiUrl
+  ? configuredApiUrl.replace(/\/$/, "")
+  : window.location.origin;
 
 // ---------- Saved login tokens (cleared when the tab closes) ----------
 const getSaved = (key) => sessionStorage.getItem(key);

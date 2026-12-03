@@ -108,6 +108,47 @@ function initializeTables(db) {
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'electoral_board'
     );
+
+    CREATE TABLE IF NOT EXISTS election_student_records (
+      student_id TEXT PRIMARY KEY,
+      gender TEXT NOT NULL CHECK (gender IN ('M', 'F')),
+      section_id TEXT NOT NULL,
+      attendance_pct REAL NOT NULL CHECK (attendance_pct >= 0 AND attendance_pct <= 100),
+      has_zero_disciplinary_flags INTEGER NOT NULL CHECK (has_zero_disciplinary_flags IN (0, 1)),
+      library_checkins INTEGER NOT NULL CHECK (library_checkins >= 0),
+      campus_event_checkins INTEGER NOT NULL CHECK (campus_event_checkins >= 0),
+      FOREIGN KEY (student_id) REFERENCES registrar_students(ugr_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS election_registrations (
+      anonymous_id TEXT PRIMARY KEY,
+      section_id TEXT NOT NULL,
+      gender TEXT NOT NULL CHECK (gender IN ('M', 'F')),
+      attendance_pct REAL NOT NULL,
+      correct_answers INTEGER NOT NULL,
+      completion_time_ms REAL NOT NULL,
+      registered_at TEXT NOT NULL,
+      total_score REAL NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS election_registration_identity (
+      anonymous_id TEXT PRIMARY KEY,
+      student_id TEXT NOT NULL UNIQUE,
+      full_name TEXT NOT NULL,
+      FOREIGN KEY (anonymous_id) REFERENCES election_registrations(anonymous_id),
+      FOREIGN KEY (student_id) REFERENCES registrar_students(ugr_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS election_section_selections (
+      section_id TEXT PRIMARY KEY,
+      male_anonymous_id TEXT,
+      female_anonymous_id TEXT,
+      total_male_registered INTEGER NOT NULL,
+      total_female_registered INTEGER NOT NULL,
+      finalized_at TEXT NOT NULL,
+      FOREIGN KEY (male_anonymous_id) REFERENCES election_registrations(anonymous_id),
+      FOREIGN KEY (female_anonymous_id) REFERENCES election_registrations(anonymous_id)
+    );
   `);
 }
 

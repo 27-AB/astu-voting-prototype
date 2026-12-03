@@ -22,6 +22,58 @@ Both sides follow it exactly. If anything changes, update this file FIRST, then 
 
 ## Student endpoints
 
+### POST /api/election/register
+Needs a student login header (`Authorization: Bearer <token>`). The section, gender,
+CGPA eligibility, cafeteria status, attendance, disciplinary status, and check-in
+counts come from backend registrar/student-services records; they are not accepted
+from the request body. Submit the completed assessment result:
+
+Request:
+```json
+{ "correctAnswers": 8, "completionTimeMs": 92341 }
+```
+
+Success (201) returns an anonymous identifier only:
+```json
+{ "anonymousId": "cryptographically-random-id", "sectionId": "SE-2A", "totalScore": 82.4 }
+```
+
+Errors: `400` for invalid assessment values, `403` for failed eligibility or a
+disciplinary flag, `404` when required official records are unavailable, and `409`
+if the student already registered or their section was finalized.
+
+The assessment result fields are bounded and type-validated by this prototype.
+Production assessment delivery must record answer correctness and elapsed time on the
+server, rather than trusting values calculated by a client.
+
+### POST /api/election/sections/:sectionId/finalize
+Needs an admin login header (`Authorization: Bearer <token>`). Closes registration
+for this section and returns the selected representative from each gender pool. A
+missing winner is `null`. Only the selected winners' identities are included:
+
+```json
+{
+  "maleWinner": {
+    "anonymousId": "cryptographically-random-id",
+    "studentId": "UGR/1234/15",
+    "fullName": "Selected Student",
+    "sectionId": "SE-2A",
+    "gender": "M",
+    "attendancePct": 96.45,
+    "correctAnswers": 8,
+    "completionTimeMs": 92341,
+    "registeredAt": "2026-10-01T10:00:00.000Z",
+    "totalScore": 82.4
+  },
+  "femaleWinner": null,
+  "totalMaleRegistered": 12,
+  "totalFemaleRegistered": 0
+}
+```
+
+Finalization is idempotent. Repeated calls return the original result, and registration
+for that section remains closed.
+
 ### POST /api/login
 Login with UGR ID and password.
 
