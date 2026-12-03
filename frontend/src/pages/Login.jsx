@@ -71,6 +71,8 @@ export default function Login() {
             <li><code>UGR/0010/15</code> — female CGPA 2.74 (ineligible)</li>
             <li><code>UGR/0011/15</code> — female CGPA 2.75 (eligible)</li>
             <li><code>UGR/0012/15</code> — cafeteria access inactive (ineligible)</li>
+            <li><code>UGR/0006/15</code> — eligible male candidate applicant</li>
+            <li><code>UGR/0007/15</code> — eligible female candidate applicant</li>
           </ul>
           <p>Judge — Student Affairs Bureau President: <code>sab_president</code> / <code>judge123</code>.</p>
           <p>Judge — Student Affairs Bureau Vice President: <code>sab_vice_president</code> / <code>judge123</code>.</p>
