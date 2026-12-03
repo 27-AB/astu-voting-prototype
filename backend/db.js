@@ -15,7 +15,8 @@ export const DEMO_ACCOUNTS = [
   { ugr_id: 'UGR/0003/15', name: 'Natnael Getachew', cgpa: 3.82, department: 'Mechanical Engineering', cafeteria_active: false, expected_status: 'Rejected (No active cafeteria access)' },
   { ugr_id: 'UGR/0004/15', name: 'Chala Bekele', cgpa: 2.15, department: 'Chemical Engineering', cafeteria_active: false, expected_status: 'Rejected (Both reasons)' },
   { ugr_id: 'UGR/0005/15', name: 'Bethlehem Alemu', cgpa: 3.0, department: 'Electrical & Computer Engineering', cafeteria_active: true, expected_status: 'Rejected (CGPA exactly 3.0)' },
-  { ugr_id: 'UGR/0006/15', name: 'Demo Male Applicant', cgpa: 3.55, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' }
+  { ugr_id: 'UGR/0006/15', name: 'Demo Male Applicant', cgpa: 3.55, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' },
+  { ugr_id: 'UGR/0007/15', name: 'Demo Female Applicant', cgpa: 3.42, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' }
 ];
 
 export async function getDb() {
@@ -213,20 +214,17 @@ function seedIfEmpty(db) {
 }
 
 function seedElectionDemoRecords(db) {
-  const demoMale = DEMO_ACCOUNTS.find((account) => account.ugr_id === 'UGR/0006/15');
-  if (!db.exec("SELECT 1 FROM registrar_students WHERE ugr_id = 'UGR/0006/15'").length) {
+  for (const account of DEMO_ACCOUNTS.filter((demo) => demo.ugr_id >= 'UGR/0006/15')) {
+    if (db.exec('SELECT 1 FROM registrar_students WHERE ugr_id = ?', [account.ugr_id]).length) continue;
     db.run(
       'INSERT INTO registrar_students (ugr_id, name, cgpa, department, password_hash) VALUES (?,?,?,?,?)',
-      [
-        demoMale.ugr_id,
-        demoMale.name,
-        demoMale.cgpa,
-        demoMale.department,
-        bcrypt.hashSync('demo123', 10)
-      ]
+      [account.ugr_id, account.name, account.cgpa, account.department, bcrypt.hashSync('demo123', 10)]
     );
-    db.run('INSERT INTO cafeteria_records (ugr_id, is_active) VALUES (?,1)', [demoMale.ugr_id]);
-    db.run('INSERT INTO voter_registry (ugr_id, has_received_token) VALUES (?,0)', [demoMale.ugr_id]);
+    db.run(
+      'INSERT INTO cafeteria_records (ugr_id, is_active) VALUES (?,?)',
+      [account.ugr_id, account.cafeteria_active ? 1 : 0]
+    );
+    db.run('INSERT INTO voter_registry (ugr_id, has_received_token) VALUES (?,0)', [account.ugr_id]);
   }
 
   const profiles = [
@@ -235,7 +233,8 @@ function seedElectionDemoRecords(db) {
     ['UGR/0003/15', 'M', 'SE-2A', 92.4, 1, 7, 5],
     ['UGR/0004/15', 'M', 'SE-2A', 80.1, 1, 2, 1],
     ['UGR/0005/15', 'M', 'SE-2A', 94.8, 1, 9, 8],
-    ['UGR/0006/15', 'M', 'SE-2A', 93.75, 1, 6, 7]
+    ['UGR/0006/15', 'M', 'SE-2A', 93.75, 1, 6, 7],
+    ['UGR/0007/15', 'F', 'SE-2A', 95.12, 1, 7, 9]
   ];
   for (const profile of profiles) {
     db.run(`

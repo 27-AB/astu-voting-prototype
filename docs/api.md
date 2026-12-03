@@ -282,6 +282,7 @@ The electoral board can finalize the section from `/representatives/admin`.
 | Both fail | UGR/0004/15 | demo123 | Not eligible: both reasons |
 | CGPA exactly 3.0 | UGR/0005/15 | demo123 | Not eligible: CGPA is below 3.0 |
 | Eligible male representative applicant | UGR/0006/15 | demo123 | Eligible for representative selection |
+| Eligible female representative applicant | UGR/0007/15 | demo123 | Eligible for representative selection |
 | Admin | admin | admin123 | Admin dashboard and section finalization |
 
 ---

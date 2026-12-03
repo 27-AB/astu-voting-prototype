@@ -239,7 +239,7 @@ by the backend; browsers cannot submit a self-reported score.
 The electoral board can sign in at `/representatives/admin` with `admin` / `admin123`
 and finalize `SE-2A`. Finalization permanently closes registrations for that section.
 Only the selected male and female representatives' identities are returned. Use
-`UGR/0001/15` (female) and `UGR/0006/15` (male) to test one candidate in each pool.
+`UGR/0006/15` (male) and `UGR/0007/15` (female) to test one candidate in each pool.
 
 ---
 
