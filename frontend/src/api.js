@@ -86,6 +86,32 @@ export async function getEligibility() {
   return request("/api/eligibility", "GET", null, "student_token");
 }
 
+export async function getElectionStatus() {
+  return request("/api/election/status", "GET", null, "student_token");
+}
+
+export async function startElectionAssessment() {
+  return request("/api/election/assessment/start", "POST", {}, "student_token");
+}
+
+export async function submitElectionRegistration(assessmentId, answers) {
+  return request(
+    "/api/election/register",
+    "POST",
+    { assessmentId, answers },
+    "student_token",
+  );
+}
+
+export async function finalizeElectionSection(sectionId) {
+  return request(
+    `/api/election/sections/${encodeURIComponent(sectionId)}/finalize`,
+    "POST",
+    {},
+    "admin_token",
+  );
+}
+
 export async function requestToken() {
   if (USE_MOCK) {
     await wait();

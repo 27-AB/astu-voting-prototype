@@ -39,7 +39,147 @@ export interface SectionSelectionResult {
   totalFemaleRegistered: number;
 }
 
+export interface AssessmentQuestion {
+  id: string;
+  prompt: string;
+  options: { id: string; text: string }[];
+}
+
 export const MAX_ASSESSMENT_TIME_MS = 5 * 60 * 1000;
+
+const ASSESSMENT_QUESTIONS: (AssessmentQuestion & { correctOptionId: string })[] = [
+  {
+    id: 'team-disagreement',
+    prompt: 'Two classmates disagree about how to organize a shared project. What is the best first step?',
+    options: [
+      { id: 'listen', text: 'Hear each person’s concerns and agree on the goal together.' },
+      { id: 'choose-fast', text: 'Choose the first suggestion so work can continue.' },
+      { id: 'avoid', text: 'Avoid discussing it and hope the disagreement passes.' }
+    ],
+    correctOptionId: 'listen'
+  },
+  {
+    id: 'unverified-report',
+    prompt: 'You are preparing a student update and notice one important figure may be wrong. What should you do?',
+    options: [
+      { id: 'verify', text: 'Check the original source and correct the update before sharing it.' },
+      { id: 'guess', text: 'Use the figure that seems most likely.' },
+      { id: 'omit-source', text: 'Share it without mentioning where it came from.' }
+    ],
+    correctOptionId: 'verify'
+  },
+  {
+    id: 'urgent-safety',
+    prompt: 'A crowded campus event develops a possible safety issue. What should you do first?',
+    options: [
+      { id: 'safety-team', text: 'Alert campus safety staff and follow the event response plan.' },
+      { id: 'social-post', text: 'Post about it on social media before checking the situation.' },
+      { id: 'continue-event', text: 'Continue the event and discuss the concern afterward.' }
+    ],
+    correctOptionId: 'safety-team'
+  },
+  {
+    id: 'private-feedback',
+    prompt: 'A student shares sensitive feedback about a campus service. How should you handle it?',
+    options: [
+      { id: 'protect-identity', text: 'Share the concern with the responsible office without exposing the student unnecessarily.' },
+      { id: 'name-student', text: 'Publish the student’s name so the feedback seems more credible.' },
+      { id: 'ignore-feedback', text: 'Ignore it because it was not submitted publicly.' }
+    ],
+    correctOptionId: 'protect-identity'
+  },
+  {
+    id: 'limited-budget',
+    prompt: 'A student group has a limited budget and several requests. What is the fairest approach?',
+    options: [
+      { id: 'criteria', text: 'Use clear, agreed criteria and explain how priorities were set.' },
+      { id: 'friends-first', text: 'Prioritize requests from people you know.' },
+      { id: 'random-cut', text: 'Approve requests randomly without explaining the process.' }
+    ],
+    correctOptionId: 'criteria'
+  },
+  {
+    id: 'rumor',
+    prompt: 'You hear an unconfirmed claim about a university decision. What should you do before relaying it?',
+    options: [
+      { id: 'confirm', text: 'Confirm it with an authoritative source and distinguish facts from uncertainty.' },
+      { id: 'repeat', text: 'Repeat it quickly so everyone hears about it.' },
+      { id: 'embellish', text: 'Add details to make the claim easier to understand.' }
+    ],
+    correctOptionId: 'confirm'
+  },
+  {
+    id: 'meeting-inclusion',
+    prompt: 'At a meeting, a few voices dominate while others have not spoken. What should a representative do?',
+    options: [
+      { id: 'invite', text: 'Invite others to contribute and make space for different views.' },
+      { id: 'finish-early', text: 'End the meeting without checking for other views.' },
+      { id: 'select-view', text: 'Present the loudest view as everyone’s opinion.' }
+    ],
+    correctOptionId: 'invite'
+  },
+  {
+    id: 'budget-error',
+    prompt: 'You find an error in a budget update you already sent. What is the responsible response?',
+    options: [
+      { id: 'correct-openly', text: 'Notify recipients promptly, correct the figure, and explain the change.' },
+      { id: 'leave-error', text: 'Leave it unchanged unless someone notices.' },
+      { id: 'delete-evidence', text: 'Delete the original and avoid discussing the correction.' }
+    ],
+    correctOptionId: 'correct-openly'
+  },
+  {
+    id: 'accessibility',
+    prompt: 'An event participant asks about an accessibility need. What should you do?',
+    options: [
+      { id: 'coordinate', text: 'Ask what accommodation is needed and coordinate a practical response.' },
+      { id: 'dismiss', text: 'Tell them the event plan cannot be changed.' },
+      { id: 'assume', text: 'Make assumptions instead of asking the participant.' }
+    ],
+    correctOptionId: 'coordinate'
+  },
+  {
+    id: 'low-participation',
+    prompt: 'Few students attend a consultation about a campus issue. What should you do next?',
+    options: [
+      { id: 'seek-input', text: 'Seek input through other accessible channels and report the limited turnout honestly.' },
+      { id: 'invent-consensus', text: 'Claim the attendees represent all students.' },
+      { id: 'drop-feedback', text: 'Ignore all feedback because turnout was low.' }
+    ],
+    correctOptionId: 'seek-input'
+  }
+];
+
+export function getAssessmentQuestions(): AssessmentQuestion[] {
+  return ASSESSMENT_QUESTIONS.map(({ id, prompt, options }) => ({
+    id,
+    prompt,
+    options: options.map((option) => ({ ...option }))
+  }));
+}
+
+export function scoreAssessmentAnswers(answers: unknown): number {
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
+    throw new RangeError('answers must be an object keyed by question ID');
+  }
+  const submittedAnswers = answers as Record<string, unknown>;
+  const allowedQuestionIds = new Set(ASSESSMENT_QUESTIONS.map((question) => question.id));
+  if (Object.keys(submittedAnswers).some((questionId) => !allowedQuestionIds.has(questionId))) {
+    throw new RangeError('answers contain an unknown question ID');
+  }
+
+  for (const [questionId, optionId] of Object.entries(submittedAnswers)) {
+    const question = ASSESSMENT_QUESTIONS.find((item) => item.id === questionId);
+    if (typeof optionId !== 'string' || !question?.options.some((option) => option.id === optionId)) {
+      throw new RangeError(`answers contain an invalid option for ${questionId}`);
+    }
+  }
+
+  return ASSESSMENT_QUESTIONS.reduce(
+    (score, question) => score + Number(submittedAnswers[question.id] === question.correctOptionId),
+    0
+  );
+}
 
 export function isStudentEligible(student: StudentRecord): boolean {
   if (!student.isCafeteriaUser) return false;

@@ -14,7 +14,8 @@ export const DEMO_ACCOUNTS = [
   { ugr_id: 'UGR/0002/15', name: 'Dawit Tadesse', cgpa: 2.45, department: 'Civil Engineering', cafeteria_active: true, expected_status: 'Rejected (CGPA is below 3.0)' },
   { ugr_id: 'UGR/0003/15', name: 'Natnael Getachew', cgpa: 3.82, department: 'Mechanical Engineering', cafeteria_active: false, expected_status: 'Rejected (No active cafeteria access)' },
   { ugr_id: 'UGR/0004/15', name: 'Chala Bekele', cgpa: 2.15, department: 'Chemical Engineering', cafeteria_active: false, expected_status: 'Rejected (Both reasons)' },
-  { ugr_id: 'UGR/0005/15', name: 'Bethlehem Alemu', cgpa: 3.0, department: 'Electrical & Computer Engineering', cafeteria_active: true, expected_status: 'Rejected (CGPA exactly 3.0)' }
+  { ugr_id: 'UGR/0005/15', name: 'Bethlehem Alemu', cgpa: 3.0, department: 'Electrical & Computer Engineering', cafeteria_active: true, expected_status: 'Rejected (CGPA exactly 3.0)' },
+  { ugr_id: 'UGR/0006/15', name: 'Demo Male Applicant', cgpa: 3.55, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' }
 ];
 
 export async function getDb() {
@@ -39,6 +40,7 @@ export async function getDb() {
   dbInstance = db;
   initializeTables(db);
   seedIfEmpty(db);
+  seedElectionDemoRecords(db);
   saveDb(db);
   return db;
 }
@@ -139,6 +141,15 @@ function initializeTables(db) {
       FOREIGN KEY (student_id) REFERENCES registrar_students(ugr_id)
     );
 
+    CREATE TABLE IF NOT EXISTS election_assessment_attempts (
+      student_id TEXT PRIMARY KEY,
+      assessment_id TEXT NOT NULL UNIQUE,
+      section_id TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      completed_at INTEGER,
+      FOREIGN KEY (student_id) REFERENCES registrar_students(ugr_id)
+    );
+
     CREATE TABLE IF NOT EXISTS election_section_selections (
       section_id TEXT PRIMARY KEY,
       male_anonymous_id TEXT,
@@ -187,6 +198,41 @@ function seedIfEmpty(db) {
     'Voting opens on 10 October.',
     '2026-09-28'
   ]);
+}
+
+function seedElectionDemoRecords(db) {
+  const demoMale = DEMO_ACCOUNTS.find((account) => account.ugr_id === 'UGR/0006/15');
+  if (!db.exec("SELECT 1 FROM registrar_students WHERE ugr_id = 'UGR/0006/15'").length) {
+    db.run(
+      'INSERT INTO registrar_students (ugr_id, name, cgpa, department, password_hash) VALUES (?,?,?,?,?)',
+      [
+        demoMale.ugr_id,
+        demoMale.name,
+        demoMale.cgpa,
+        demoMale.department,
+        bcrypt.hashSync('demo123', 10)
+      ]
+    );
+    db.run('INSERT INTO cafeteria_records (ugr_id, is_active) VALUES (?,1)', [demoMale.ugr_id]);
+    db.run('INSERT INTO voter_registry (ugr_id, has_received_token) VALUES (?,0)', [demoMale.ugr_id]);
+  }
+
+  const profiles = [
+    ['UGR/0001/15', 'F', 'SE-2A', 96.45, 1, 8, 6],
+    ['UGR/0002/15', 'M', 'SE-2A', 89.2, 1, 5, 3],
+    ['UGR/0003/15', 'M', 'SE-2A', 92.4, 1, 7, 5],
+    ['UGR/0004/15', 'M', 'SE-2A', 80.1, 1, 2, 1],
+    ['UGR/0005/15', 'M', 'SE-2A', 94.8, 1, 9, 8],
+    ['UGR/0006/15', 'M', 'SE-2A', 93.75, 1, 6, 7]
+  ];
+  for (const profile of profiles) {
+    db.run(`
+      INSERT OR IGNORE INTO election_student_records (
+        student_id, gender, section_id, attendance_pct,
+        has_zero_disciplinary_flags, library_checkins, campus_event_checkins
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, profile);
+  }
 }
 
 export function executeQuery(sql, params = []) {

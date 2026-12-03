@@ -42,20 +42,31 @@ export default function Eligibility() {
   return (
     <main className="page">
       {result.eligible ? (
-        <div className="card ok">
-          <h1>You are eligible to vote</h1>
-          {result.has_received_token ? (
-            <p>You already received your voting token. Use it on the ballot page.</p>
-          ) : (
-            <p>Get your anonymous voting token. It is shown only once.</p>
-          )}
-          <button
-            className="btn"
-            onClick={() => navigate(result.has_received_token ? "/ballot" : "/token")}
-          >
-            {result.has_received_token ? "Go to ballot" : "Get my voting token"}
-          </button>
-        </div>
+        <>
+          <div className="card ok">
+            <h1>You are eligible to vote</h1>
+            {result.has_received_token ? (
+              <p>You already received your voting token. Use it on the ballot page.</p>
+            ) : (
+              <p>Get your anonymous voting token. It is shown only once.</p>
+            )}
+            <button
+              className="btn"
+              onClick={() => navigate(result.has_received_token ? "/ballot" : "/token")}
+            >
+              {result.has_received_token ? "Go to ballot" : "Get my voting token"}
+            </button>
+          </div>
+          <div className="card">
+            <h1>Class representative selection</h1>
+            <p className="muted">
+              Register anonymously to be considered for your section’s representative selection.
+            </p>
+            <button className="btn secondary" onClick={() => navigate("/representatives")}>
+              Open representative selection
+            </button>
+          </div>
+        </>
       ) : (
         <div className="card no">
           <h1>You are not eligible to vote</h1>

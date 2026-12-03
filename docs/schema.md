@@ -186,6 +186,14 @@ CREATE TABLE election_registration_identity (
     full_name TEXT NOT NULL
 );
 
+CREATE TABLE election_assessment_attempts (
+    student_id TEXT PRIMARY KEY REFERENCES registrar_students(ugr_id),
+    assessment_id TEXT NOT NULL UNIQUE,
+    section_id TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    completed_at INTEGER
+);
+
 CREATE TABLE election_section_selections (
     section_id TEXT PRIMARY KEY,
     male_anonymous_id TEXT REFERENCES election_registrations(anonymous_id),
@@ -202,7 +210,9 @@ and is never part of scoring or tie-breaking. Registrants with disciplinary flag
 disqualified. Engagement uses 2 points per check-in for the first five check-ins and
 0.5 points per subsequent check-in, capped at 20 points total across both activities.
 Scoring is attendance (up to 40 points), assessment accuracy (up to 30), assessment
-speed (up to 10 within a five-minute window), and engagement (up to 20). Exact score
-ties use correct answers descending, completion time ascending, attendance descending,
-and registration time ascending. Finalized section selections are immutable, and
-registration closes when a section is finalized.
+speed (up to 10 within a five-minute window), and engagement (up to 20). The server
+owns the assessment key and attempt start time; the browser submits selected options,
+not a self-reported score or duration. Exact score ties use correct answers descending,
+completion time ascending, attendance descending, and registration time ascending.
+Finalized section selections are immutable, and registration closes when a section is
+finalized.

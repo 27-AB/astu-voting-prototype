@@ -229,7 +229,21 @@ When Person B finishes the screens on Day 6, sit down together and verify these 
 
 ---
 
-## 5. Automated Verification
+## 5. Class-Level Representative Selection Demo
+
+After student login and eligibility confirmation, open the class representative
+selection card. Eligible demo students in section `SE-2A` can take the server-timed
+assessment once and register. Assessment correctness and elapsed time are calculated
+by the backend; browsers cannot submit a self-reported score.
+
+The electoral board can sign in at `/representatives/admin` with `admin` / `admin123`
+and finalize `SE-2A`. Finalization permanently closes registrations for that section.
+Only the selected male and female representatives' identities are returned. Use
+`UGR/0001/15` (female) and `UGR/0006/15` (male) to test one candidate in each pool.
+
+---
+
+## 6. Automated Verification
 Person A has created an automated test script. At any time, you can verify your backend is functioning with:
 ```bash
 npm run test:api

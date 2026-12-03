@@ -22,29 +22,53 @@ Both sides follow it exactly. If anything changes, update this file FIRST, then 
 
 ## Student endpoints
 
+### GET /api/election/status
+Needs a student login header. Returns only the authenticated student's registration
+state and section; it never exposes other registrants:
+
+```json
+{ "sectionId": "SE-2A", "registered": false, "registrationClosed": false }
+```
+
+### POST /api/election/assessment/start
+Needs a student login header. Starts or resumes the student's single timed assessment.
+The server returns the question choices and starts a five-minute timer.
+
+Success (200):
+```json
+{
+  "assessmentId": "cryptographically-random-id",
+  "sectionId": "SE-2A",
+  "startedAt": 1796317000000,
+  "maxTimeMs": 300000,
+  "questions": [{ "id": "team-disagreement", "prompt": "...", "options": [] }]
+}
+```
+
+The server permits one assessment attempt per student and stores its start time. A
+retry resumes that attempt; it cannot restart the timer.
+
 ### POST /api/election/register
-Needs a student login header (`Authorization: Bearer <token>`). The section, gender,
-CGPA eligibility, cafeteria status, attendance, disciplinary status, and check-in
-counts come from backend registrar/student-services records; they are not accepted
-from the request body. Submit the completed assessment result:
+Needs a student login header. Send the assessment ID and chosen option IDs; correctness
+and elapsed time are calculated by the server. Eligibility, section, attendance,
+disciplinary status, and engagement values are read only from official server records.
 
 Request:
 ```json
-{ "correctAnswers": 8, "completionTimeMs": 92341 }
+{
+  "assessmentId": "cryptographically-random-id",
+  "answers": { "team-disagreement": "listen" }
+}
 ```
 
-Success (201) returns an anonymous identifier only:
+Success (201) returns only the registering student's anonymous ID, section, and score:
 ```json
 { "anonymousId": "cryptographically-random-id", "sectionId": "SE-2A", "totalScore": 82.4 }
 ```
 
-Errors: `400` for invalid assessment values, `403` for failed eligibility or a
+Errors: `400` for invalid answers or assessment ID, `403` for failed eligibility or a
 disciplinary flag, `404` when required official records are unavailable, and `409`
 if the student already registered or their section was finalized.
-
-The assessment result fields are bounded and type-validated by this prototype.
-Production assessment delivery must record answer correctness and elapsed time on the
-server, rather than trusting values calculated by a client.
 
 ### POST /api/election/sections/:sectionId/finalize
 Needs an admin login header (`Authorization: Bearer <token>`). Closes registration
@@ -244,9 +268,11 @@ Success (200):
 
 ---
 
-## Mock demo accounts (agree on these too)
+## Demo accounts
 
-Person A seeds these, Person B uses them in the demo. Fill in the real IDs.
+All student accounts use password `demo123`. The representative selection demo uses
+section `SE-2A`; eligible users can register once from `/representatives` after login.
+The electoral board can finalize the section from `/representatives/admin`.
 
 | Case | UGR ID | Password | Expected result |
 | --- | --- | --- | --- |
@@ -255,7 +281,8 @@ Person A seeds these, Person B uses them in the demo. Fill in the real IDs.
 | No cafeteria | UGR/0003/15 | demo123 | Not eligible: No active cafeteria access |
 | Both fail | UGR/0004/15 | demo123 | Not eligible: both reasons |
 | CGPA exactly 3.0 | UGR/0005/15 | demo123 | Not eligible: CGPA is below 3.0 |
-| Admin | (username) admin | admin123 | Admin dashboard |
+| Eligible male representative applicant | UGR/0006/15 | demo123 | Eligible for representative selection |
+| Admin | admin | admin123 | Admin dashboard and section finalization |
 
 ---
 

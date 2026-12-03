@@ -15,7 +15,9 @@ import {
 } from './db.js';
 import {
   calculateTotalScore,
+  getAssessmentQuestions,
   isStudentEligible,
+  scoreAssessmentAnswers,
   selectSectionWinners,
   type Gender,
   type RegistrationSubmission,
@@ -51,6 +53,12 @@ interface AdminUserRecord {
   username: string;
   password_hash: string;
   role: string;
+}
+interface ElectionProfile extends ElectionStudentRecord {
+  attendancePct: number;
+  hasZeroDisciplinaryFlags: boolean;
+  libraryCheckins: number;
+  campusEventCheckins: number;
 }
 
 const app = express();
@@ -130,6 +138,51 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+function loadElectionProfile(studentId: string): ElectionProfile | null {
+  const record = executeQueryOne<{
+    studentId: string;
+    fullName: string;
+    cgpa: number;
+    gender: Gender;
+    sectionId: string;
+    isCafeteriaUser: number | null;
+    attendancePct: number;
+    hasZeroDisciplinaryFlags: number;
+    libraryCheckins: number;
+    campusEventCheckins: number;
+  }>(`
+    SELECT
+      s.ugr_id AS studentId,
+      s.name AS fullName,
+      s.cgpa AS cgpa,
+      e.gender AS gender,
+      e.section_id AS sectionId,
+      c.is_active AS isCafeteriaUser,
+      e.attendance_pct AS attendancePct,
+      e.has_zero_disciplinary_flags AS hasZeroDisciplinaryFlags,
+      e.library_checkins AS libraryCheckins,
+      e.campus_event_checkins AS campusEventCheckins
+    FROM registrar_students s
+    JOIN election_student_records e ON e.student_id = s.ugr_id
+    LEFT JOIN cafeteria_records c ON c.ugr_id = s.ugr_id
+    WHERE s.ugr_id = ?
+  `, [studentId]);
+  if (!record) return null;
+
+  return {
+    studentId: record.studentId,
+    fullName: record.fullName,
+    cgpa: record.cgpa,
+    gender: record.gender,
+    sectionId: record.sectionId,
+    isCafeteriaUser: record.isCafeteriaUser === 1,
+    attendancePct: record.attendancePct,
+    hasZeroDisciplinaryFlags: record.hasZeroDisciplinaryFlags === 1,
+    libraryCheckins: record.libraryCheckins,
+    campusEventCheckins: record.campusEventCheckins
+  };
+}
+
 function loadScoredRegistrant(anonymousId: string | null): ScoredRegistrant | null {
   if (!anonymousId) return null;
   return executeQueryOne<ScoredRegistrant>(`
@@ -172,6 +225,99 @@ function loadFinalizedSelection(sectionId: string) {
   };
 }
 
+// GET /api/election/status
+app.get('/api/election/status', requireStudentAuth, (req: Request, res: Response) => {
+  const studentId = (req as any).studentUgrId as string;
+  const profile = loadElectionProfile(studentId);
+  if (!profile) {
+    res.status(404).json({ error: 'Required registrar and student-services records were not found' });
+    return;
+  }
+  if (!isStudentEligible(profile)) {
+    res.status(403).json({ error: 'You are not eligible to register for this selection' });
+    return;
+  }
+
+  const registration = executeQueryOne(
+    'SELECT 1 FROM election_registration_identity WHERE student_id = ?',
+    [studentId]
+  );
+  const finalized = executeQueryOne(
+    'SELECT 1 FROM election_section_selections WHERE section_id = ?',
+    [profile.sectionId]
+  );
+  res.json({
+    sectionId: profile.sectionId,
+    registered: Boolean(registration),
+    registrationClosed: Boolean(finalized)
+  });
+});
+
+// POST /api/election/assessment/start
+app.post(
+  '/api/election/assessment/start',
+  requireStudentAuth,
+  rateLimiter(3, 60000),
+  async (req: Request, res: Response) => {
+    const studentId = (req as any).studentUgrId as string;
+    const profile = loadElectionProfile(studentId);
+    if (!profile) {
+      res.status(404).json({ error: 'Required registrar and student-services records were not found' });
+      return;
+    }
+    if (!isStudentEligible(profile)) {
+      res.status(403).json({ error: 'You are not eligible to register for this selection' });
+      return;
+    }
+    if (executeQueryOne('SELECT 1 FROM election_section_selections WHERE section_id = ?', [profile.sectionId])) {
+      res.status(409).json({ error: 'Registration for this section is closed' });
+      return;
+    }
+    if (executeQueryOne('SELECT 1 FROM election_registration_identity WHERE student_id = ?', [studentId])) {
+      res.status(409).json({ error: 'You have already registered' });
+      return;
+    }
+
+    const priorAttempt = executeQueryOne<{
+      assessment_id: string;
+      started_at: number;
+      completed_at: number | null;
+    }>(`
+      SELECT assessment_id, started_at, completed_at
+      FROM election_assessment_attempts WHERE student_id = ?
+    `, [studentId]);
+    if (priorAttempt?.completed_at) {
+      res.status(409).json({ error: 'Your assessment has already been submitted' });
+      return;
+    }
+
+    const db = await getDb();
+    const assessmentId = priorAttempt?.assessment_id ?? crypto.randomBytes(32).toString('hex');
+    const startedAt = priorAttempt?.started_at ?? Date.now();
+    if (!priorAttempt) {
+      try {
+        db.run(`
+          INSERT INTO election_assessment_attempts (student_id, assessment_id, section_id, started_at)
+          VALUES (?, ?, ?, ?)
+        `, [studentId, assessmentId, profile.sectionId, startedAt]);
+        saveDb(db);
+      } catch (error) {
+        console.error('Unable to start election assessment:', error);
+        res.status(500).json({ error: 'Assessment could not be started' });
+        return;
+      }
+    }
+
+    res.json({
+      assessmentId,
+      sectionId: profile.sectionId,
+      startedAt,
+      maxTimeMs: 5 * 60 * 1000,
+      questions: getAssessmentQuestions()
+    });
+  }
+);
+
 // POST /api/election/register
 app.post(
   '/api/election/register',
@@ -179,79 +325,68 @@ app.post(
   rateLimiter(5, 60000),
   async (req: Request, res: Response) => {
     const studentId = (req as any).studentUgrId as string;
-    const profile = executeQueryOne<{
-      studentId: string;
-      fullName: string;
-      cgpa: number;
-      gender: Gender;
-      sectionId: string;
-      isCafeteriaUser: number | null;
-      attendancePct: number;
-      hasZeroDisciplinaryFlags: number;
-      libraryCheckins: number;
-      campusEventCheckins: number;
-    }>(`
-      SELECT
-        s.ugr_id AS studentId,
-        s.name AS fullName,
-        s.cgpa AS cgpa,
-        e.gender AS gender,
-        e.section_id AS sectionId,
-        c.is_active AS isCafeteriaUser,
-        e.attendance_pct AS attendancePct,
-        e.has_zero_disciplinary_flags AS hasZeroDisciplinaryFlags,
-        e.library_checkins AS libraryCheckins,
-        e.campus_event_checkins AS campusEventCheckins
-      FROM registrar_students s
-      JOIN election_student_records e ON e.student_id = s.ugr_id
-      LEFT JOIN cafeteria_records c ON c.ugr_id = s.ugr_id
-      WHERE s.ugr_id = ?
-    `, [studentId]);
-
+    const profile = loadElectionProfile(studentId);
     if (!profile) {
       res.status(404).json({ error: 'Required registrar and student-services records were not found' });
       return;
     }
-
-    const student: ElectionStudentRecord = {
-      studentId: profile.studentId,
-      fullName: profile.fullName,
-      cgpa: profile.cgpa,
-      gender: profile.gender,
-      sectionId: profile.sectionId,
-      isCafeteriaUser: profile.isCafeteriaUser === 1
-    };
-    if (!isStudentEligible(student)) {
+    if (!isStudentEligible(profile)) {
       res.status(403).json({ error: 'You are not eligible to register for this selection' });
       return;
     }
+    const { assessmentId, answers } = req.body || {};
+    if (typeof assessmentId !== 'string' || !assessmentId) {
+      res.status(400).json({ error: 'A valid assessmentId is required' });
+      return;
+    }
 
-    const { correctAnswers, completionTimeMs } = req.body || {};
-    const submission: RegistrationSubmission = {
-      sectionId: student.sectionId,
-      attendancePct: profile.attendancePct,
-      correctAnswers,
-      completionTimeMs,
-      hasZeroDisciplinaryFlags: profile.hasZeroDisciplinaryFlags === 1,
-      libraryCheckins: profile.libraryCheckins,
-      campusEventCheckins: profile.campusEventCheckins
-    };
+    const attempt = executeQueryOne<{
+      started_at: number;
+      completed_at: number | null;
+      section_id: string;
+    }>(`
+      SELECT started_at, completed_at, section_id
+      FROM election_assessment_attempts
+      WHERE assessment_id = ? AND student_id = ?
+    `, [assessmentId, studentId]);
+    if (!attempt) {
+      res.status(400).json({ error: 'Assessment attempt not found' });
+      return;
+    }
+    if (attempt.completed_at) {
+      res.status(409).json({ error: 'Assessment has already been submitted' });
+      return;
+    }
+    if (attempt.section_id !== profile.sectionId) {
+      res.status(409).json({ error: 'Assessment section no longer matches your records' });
+      return;
+    }
 
-    let totalScore: number;
+    let correctAnswers: number;
     try {
-      totalScore = calculateTotalScore(submission);
+      correctAnswers = scoreAssessmentAnswers(answers);
     } catch (error) {
-      if (error instanceof RangeError &&
-          error.message === 'Registrants with disciplinary flags are not eligible') {
-        res.status(403).json({ error: 'Registration is unavailable due to disciplinary flags' });
-        return;
-      }
       if (error instanceof RangeError) {
         res.status(400).json({ error: error.message });
         return;
       }
       throw error;
     }
+    const completionTimeMs = Math.max(1, Date.now() - attempt.started_at);
+    const submission: RegistrationSubmission = {
+      sectionId: profile.sectionId,
+      attendancePct: profile.attendancePct,
+      correctAnswers,
+      completionTimeMs,
+      hasZeroDisciplinaryFlags: profile.hasZeroDisciplinaryFlags,
+      libraryCheckins: profile.libraryCheckins,
+      campusEventCheckins: profile.campusEventCheckins
+    };
+    if (!profile.hasZeroDisciplinaryFlags) {
+      res.status(403).json({ error: 'Registration is unavailable due to disciplinary flags' });
+      return;
+    }
+    const totalScore = calculateTotalScore(submission);
 
     const anonymousId = crypto.randomBytes(32).toString('hex');
     const registeredAt = new Date().toISOString();
@@ -267,10 +402,20 @@ app.post(
         res.status(409).json({ error: 'You have already registered' });
         return;
       }
-      if (executeQueryOne('SELECT 1 FROM election_section_selections WHERE section_id = ?', [student.sectionId])) {
+      if (executeQueryOne('SELECT 1 FROM election_section_selections WHERE section_id = ?', [profile.sectionId])) {
         db.run('ROLLBACK');
         transactionOpen = false;
         res.status(409).json({ error: 'Registration for this section is closed' });
+        return;
+      }
+      const currentAttempt = executeQueryOne<{ completed_at: number | null }>(`
+        SELECT completed_at FROM election_assessment_attempts
+        WHERE assessment_id = ? AND student_id = ?
+      `, [assessmentId, studentId]);
+      if (!currentAttempt || currentAttempt.completed_at) {
+        db.run('ROLLBACK');
+        transactionOpen = false;
+        res.status(409).json({ error: 'Assessment has already been submitted' });
         return;
       }
 
@@ -281,8 +426,8 @@ app.post(
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         anonymousId,
-        student.sectionId,
-        student.gender,
+        profile.sectionId,
+        profile.gender,
         submission.attendancePct,
         submission.correctAnswers,
         submission.completionTimeMs,
@@ -292,13 +437,17 @@ app.post(
       db.run(`
         INSERT INTO election_registration_identity (anonymous_id, student_id, full_name)
         VALUES (?, ?, ?)
-      `, [anonymousId, studentId, student.fullName]);
+      `, [anonymousId, studentId, profile.fullName]);
+      db.run(
+        'UPDATE election_assessment_attempts SET completed_at = ? WHERE assessment_id = ?',
+        [Date.now(), assessmentId]
+      );
       db.run('COMMIT');
       transactionOpen = false;
       saveDb(db);
       res.status(201).json({
         anonymousId,
-        sectionId: student.sectionId,
+        sectionId: profile.sectionId,
         totalScore
       });
     } catch (error) {

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   calculateTotalScore,
+  getAssessmentQuestions,
   isStudentEligible,
+  scoreAssessmentAnswers,
   selectSectionWinners,
   type Gender,
   type ScoredRegistrant,
@@ -81,6 +83,31 @@ test('applies accuracy, speed, and capped engagement points within the 100-point
   assert.equal(score, 95);
   assert.ok(score <= 100);
   assert.equal(calculateTotalScore({ ...submission, attendancePct: 101 }), score);
+});
+
+test('scores answers against the server-owned assessment key and rejects unknown options', () => {
+  const questions = getAssessmentQuestions();
+  assert.equal(questions.length, 10);
+  const allCorrect: Record<string, string> = {
+    'team-disagreement': 'listen',
+    'unverified-report': 'verify',
+    'urgent-safety': 'safety-team',
+    'private-feedback': 'protect-identity',
+    'limited-budget': 'criteria',
+    rumor: 'confirm',
+    'meeting-inclusion': 'invite',
+    'budget-error': 'correct-openly',
+    accessibility: 'coordinate',
+    'low-participation': 'seek-input'
+  };
+  assert.equal(scoreAssessmentAnswers(allCorrect), 10);
+  assert.equal(scoreAssessmentAnswers({ ...allCorrect, rumor: 'repeat' }), 9);
+  assert.equal(scoreAssessmentAnswers({}), 0);
+  assert.throws(() => scoreAssessmentAnswers({ unknown: 'listen' }), /unknown question ID/);
+  assert.throws(
+    () => scoreAssessmentAnswers({ 'team-disagreement': 'made-up-option' }),
+    /invalid option/
+  );
 });
 
 test('disqualifies disciplinary flags and validates assessment and engagement inputs', () => {
