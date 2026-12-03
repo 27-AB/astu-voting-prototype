@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  calculateCandidateFinalScore,
   calculateTotalScore,
   createAssessment,
   getAssessmentQuestions,
@@ -47,6 +48,14 @@ test('eligibility uses strict gender-specific CGPA thresholds and cafeteria stat
   assert.equal(isStudentEligible(student('F', 2.74)), false);
   assert.equal(isStudentEligible(student('F', 2.75)), true);
   assert.equal(isStudentEligible(student('M', 4.0, false)), false);
+});
+
+test('candidate final score weights judge evaluation at 30% and anonymous vote share at 70%', () => {
+  assert.equal(calculateCandidateFinalScore(20, 0), 30);
+  assert.equal(calculateCandidateFinalScore(0, 1), 70);
+  assert.equal(calculateCandidateFinalScore(10, 0.25), 32.5);
+  assert.throws(() => calculateCandidateFinalScore(20.1, 0.5), /judgeAverage/);
+  assert.throws(() => calculateCandidateFinalScore(10, 1.1), /voteShare/);
 });
 
 test('preserves attendance precision so a two-decimal difference affects ranking', () => {

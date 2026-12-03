@@ -1,7 +1,8 @@
 // Login.jsx: the student enters UGR ID and password.
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { login } from "../api";
+import Logo from "../components/Logo";
 
 export default function Login() {
   // "state" = values the page remembers. When they change, the page redraws.
@@ -34,7 +35,7 @@ export default function Login() {
   return (
     <main className="page">
       <div className="card">
-        <div className="logo">ASTU</div>
+        <Logo className="login-logo" />
         <h1>Student election</h1>
         <p className="muted">Sign in with your UGR ID to check if you can vote.</p>
 
@@ -61,6 +62,25 @@ export default function Login() {
             {loading ? "Signing in..." : "Sign in"}
           </button>
         </form>
+        <details className="demo-credentials">
+          <summary>Demo tester accounts</summary>
+          <p>All listed student accounts use password <code>demo123</code>.</p>
+          <ul>
+            <li><code>UGR/0008/15</code> — male CGPA 3.00 (ineligible)</li>
+            <li><code>UGR/0009/15</code> — male CGPA 3.01 (eligible)</li>
+            <li><code>UGR/0010/15</code> — female CGPA 2.74 (ineligible)</li>
+            <li><code>UGR/0011/15</code> — female CGPA 2.75 (eligible)</li>
+            <li><code>UGR/0012/15</code> — cafeteria access inactive (ineligible)</li>
+          </ul>
+          <p>Judge — Student Affairs Bureau President: <code>sab_president</code> / <code>judge123</code>.</p>
+          <p>Judge — Student Affairs Bureau Vice President: <code>sab_vice_president</code> / <code>judge123</code>.</p>
+          <p>Administrator: <code>admin</code> / <code>admin123</code>.</p>
+          <p className="muted">These are synthetic demo accounts, not real student records.</p>
+        </details>
+        <nav className="dashboard-shortcuts" aria-label="Election dashboards">
+          <Link to="/judges">Judge dashboard</Link>
+          <Link to="/admin">Administrator dashboard</Link>
+        </nav>
       </div>
     </main>
   );

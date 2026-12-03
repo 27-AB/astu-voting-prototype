@@ -236,14 +236,36 @@ selection card. Eligible demo students in section `SE-2A` can take the server-ti
 assessment once and register. Assessment correctness and elapsed time are calculated
 by the backend; browsers cannot submit a self-reported score.
 
-The electoral board can sign in at `/representatives/admin` with `admin` / `admin123`
-and finalize `SE-2A`. Finalization permanently closes registrations for that section.
+An administrator signs in at `/representatives/admin` with `admin` / `admin123`
+and finalizes `SE-2A`. Finalization permanently closes registrations for that section.
 Only the selected male and female representatives' identities are returned. Use
 `UGR/0006/15` (male) and `UGR/0007/15` (female) to test one candidate in each pool.
+To check eligibility boundaries, use `UGR/0008/15` (male 3.00, ineligible),
+`UGR/0009/15` (male 3.01, eligible), `UGR/0010/15` (female 2.74, ineligible),
+`UGR/0011/15` (female 2.75, eligible), and `UGR/0012/15` (inactive cafeteria).
+All student demo accounts use `demo123`.
+
+## 6. Main election judge and administrator workflow
+
+The administrator signs in at `/admin` using `admin` / `admin123`. The admin
+dashboard shows the public candidate proposals, controls whether voting is open,
+and shows aggregate results without student voter identities. Closing is blocked
+until both judges score every candidate.
+
+The Student Affairs Bureau President judge signs in at `/judges` as
+`sab_president` / `judge123`; the Vice President judge uses
+`sab_vice_president` / `judge123`. Each judge scores every proposal independently
+from 0 to 20. The average judge score contributes 30% of each candidate's final
+score; anonymous vote share for that position contributes 70%.
+
+Eligible students can generate an anonymous token and vote at `/ballot`. The
+backend stores candidate vote totals without a student ID or token association.
+The admin can close voting only after both judges have submitted a score for every
+candidate. Reopening voting is available to the admin if further voting is required.
 
 ---
 
-## 6. Automated Verification
+## 7. Automated Verification
 Person A has created an automated test script. At any time, you can verify your backend is functioning with:
 ```bash
 npm run test:api

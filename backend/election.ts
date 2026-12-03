@@ -230,6 +230,16 @@ export function isStudentEligible(student: StudentRecord): boolean {
   return false;
 }
 
+export function calculateCandidateFinalScore(judgeAverage: number, voteShare: number): number {
+  if (!Number.isFinite(judgeAverage) || judgeAverage < 0 || judgeAverage > 20) {
+    throw new RangeError('judgeAverage must be between 0 and 20');
+  }
+  if (!Number.isFinite(voteShare) || voteShare < 0 || voteShare > 1) {
+    throw new RangeError('voteShare must be between 0 and 1');
+  }
+  return (judgeAverage / 20) * 30 + voteShare * 70;
+}
+
 function assertFiniteNonNegative(value: number, field: string): void {
   if (!Number.isFinite(value) || value < 0) {
     throw new RangeError(`${field} must be a finite non-negative number`);

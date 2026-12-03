@@ -19,6 +19,7 @@ export default function Token() {
     setLoading(true);
     try {
       const data = await requestToken(); // calls api.js
+      sessionStorage.setItem("voting_token", data.token);
       setToken(data.token);
     } catch (err) {
       setError(err.message); // e.g. "You have already received a token"

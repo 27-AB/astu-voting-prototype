@@ -71,7 +71,7 @@ disciplinary flag, `404` when required official records are unavailable, and `40
 if the student already registered or their section was finalized.
 
 ### POST /api/election/sections/:sectionId/finalize
-Needs an admin login header (`Authorization: Bearer <token>`). Closes registration
+Needs an admin or judge login token in the `Authorization: Bearer <token>` header. Closes registration
 for this section and returns the selected representative from each gender pool. A
 missing winner is `null`. Only the selected winners' identities are included:
 
@@ -115,7 +115,9 @@ Error (401):
 ```
 
 ### GET /api/eligibility
-Needs login header. Tells the student if they can vote.
+Needs login header. Checks the active cafeteria record and gender-specific CGPA
+eligibility rule: male students must have CGPA above 3.00 and female students
+must have CGPA above 2.74. CGPA is not used to rank eligible students.
 
 Success, eligible (200):
 ```json
@@ -123,12 +125,10 @@ Success, eligible (200):
 ```
 Success, not eligible (200):
 ```json
-{ "eligible": false, "reason": "CGPA is below 3.0", "has_received_token": false }
+{ "eligible": false, "reason": "CGPA must be above 3.00 for male students", "has_received_token": false }
 ```
-Possible reasons:
-- `"CGPA is below 3.0"`
-- `"No active cafeteria access"`
-- `"CGPA is below 3.0 and no active cafeteria access"`
+The rejection reason identifies the applicable gender threshold and/or inactive
+cafeteria access.
 
 ### POST /api/token
 Needs login header. Creates ONE anonymous voting token. The plain token is shown only once.
@@ -146,7 +146,8 @@ Errors:
 ```
 
 ### GET /api/candidates
-Success (200):
+Public endpoint. Returns candidate proposals without any voter identity or judge
+score data. Success (200):
 ```json
 [
   {
@@ -159,12 +160,19 @@ Success (200):
 ]
 ```
 
+### GET /api/poll/status
+Public endpoint. Returns whether students can currently cast ballots:
+```json
+{ "isOpen": true }
+```
+
 ### POST /api/vote
-Does not need login. The token is the proof.
+Does not need login. The token is the proof. Voting is rejected while the poll is
+closed. A ballot can include one candidate ID per position:
 
 Request:
 ```json
-{ "token": "a8f3-92kd-xxxx-xxxx", "candidate_id": 1 }
+{ "token": "a8f3-92kd-xxxx-xxxx", "votes": [1, 3] }
 ```
 Success (200):
 ```json
@@ -183,6 +191,8 @@ Errors:
 ```json
 { "error": "Candidate does not exist" }
 ```
+Votes are stored only against candidate IDs; no voter ID, token, or identity is
+stored with a ballot.
 
 ### GET /api/announcements
 Success (200):
@@ -194,9 +204,9 @@ Success (200):
 
 ---
 
-## Admin endpoints
+## Administrator endpoints
 
-All admin endpoints need the admin token in the `Authorization` header.
+Administrator endpoints need the admin token in the `Authorization` header.
 Without it the answer is 401 `{ "error": "Admin login required" }`.
 
 ### POST /api/admin/login
@@ -212,6 +222,46 @@ Error (401):
 ```json
 { "error": "Invalid admin login" }
 ```
+
+### POST /api/judge/login
+Judge-only login. The Student Affairs Bureau President and Vice President have
+separate accounts and permissions.
+
+Request:
+```json
+{ "username": "sab_president", "password": "judge123" }
+```
+
+### GET /api/judge/candidates
+Needs a judge token. Returns public candidate proposals and only the authenticated
+judge's own saved score for each candidate.
+
+### POST /api/judge/candidates/:id/score
+Needs a judge token. Submit or update that judge's score while voting is open:
+```json
+{ "score": 17.5 }
+```
+Scores must be numeric and within 0–20. Judges cannot close voting or view voter
+identities.
+
+### POST /api/admin/poll/status
+Open or close voting. Closing is rejected until both judges have scored every
+candidate. Only administrators may change poll state.
+
+Request:
+```json
+{ "isOpen": false }
+```
+
+### GET /api/admin/results
+Administrator-only. Returns anonymous aggregate vote totals, each judge's score,
+the average judge score, and the final weighted result after voting is closed.
+Candidate final scores are calculated as:
+
+`(average judge score / 20) * 30 + (candidate vote share within position) * 70`
+
+The winner for each position is the candidate with the highest final score.
+No voter identities or ballot-to-student links are returned.
 
 ### POST /api/admin/candidates
 Add a candidate.
@@ -280,10 +330,23 @@ The electoral board can finalize the section from `/representatives/admin`.
 | Low CGPA | UGR/0002/15 | demo123 | Not eligible: CGPA is below 3.0 |
 | No cafeteria | UGR/0003/15 | demo123 | Not eligible: No active cafeteria access |
 | Both fail | UGR/0004/15 | demo123 | Not eligible: both reasons |
-| CGPA exactly 3.0 | UGR/0005/15 | demo123 | Not eligible: CGPA is below 3.0 |
+| Male CGPA exactly 3.00 | UGR/0008/15 | demo123 | Not eligible: male CGPA must be above 3.00 |
+| Male CGPA 3.01 | UGR/0009/15 | demo123 | Eligible |
+| Female CGPA exactly 2.74 | UGR/0010/15 | demo123 | Not eligible: female CGPA must be above 2.74 |
+| Female CGPA 2.75 | UGR/0011/15 | demo123 | Eligible |
+| Inactive cafeteria access | UGR/0012/15 | demo123 | Not eligible: no active cafeteria access |
 | Eligible male representative applicant | UGR/0006/15 | demo123 | Eligible for representative selection |
 | Eligible female representative applicant | UGR/0007/15 | demo123 | Eligible for representative selection |
-| Admin | admin | admin123 | Admin dashboard and section finalization |
+| Existing admin | admin | admin123 | Admin endpoints and section finalization |
+| Student Affairs Bureau President judge | sab_president | judge123 | Judge dashboard at `/judges`; score each proposal out of 20 |
+| Student Affairs Bureau Vice President judge | sab_vice_president | judge123 | Judge dashboard at `/judges`; score each proposal out of 20 |
+
+These are synthetic demo accounts for testing and must not be used as real student
+credentials.
+
+Admin dashboard: `/admin`. Judge dashboard: `/judges`. Candidate proposals are
+public at `/api/candidates`; ballots are anonymous. The administrator cannot access
+judge-only scoring actions, and judges cannot open or close voting.
 
 ---
 

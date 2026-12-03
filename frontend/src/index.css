@@ -43,16 +43,31 @@ body {
 .card.ok { border-top-color: var(--green); background: var(--green-bg); }
 .card.no { border-top-color: var(--red); background: var(--red-bg); }
 
-.logo {
-  display: inline-block;
-  background: var(--blue);
-  color: #fff;
-  font-weight: 700;
-  padding: 6px 12px;
-  border-radius: 6px;
-  border-bottom: 3px solid var(--gold);
-  margin-bottom: 12px;
+.astu-logo {
+  display: block;
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+  margin: 0 auto 16px;
 }
+.selection-logo { margin-left: 0; }
+.login-logo { margin-left: 0; }
+.demo-credentials {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid #d9deea;
+  font-size: 0.9rem;
+}
+.demo-credentials summary { cursor: pointer; font-weight: 700; }
+.demo-credentials ul { padding-left: 20px; }
+.demo-credentials li { margin: 6px 0; }
+.dashboard-shortcuts {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 20px;
+}
+.dashboard-link { display: block; margin-top: 20px; text-align: center; text-decoration: none; }
 
 h1 { font-size: 1.4rem; margin: 0 0 8px; }
 .muted { color: var(--muted); }
@@ -195,3 +210,43 @@ input:focus { outline: 3px solid rgba(31, 63, 122, 0.3); border-color: var(--blu
 }
 .winner h3 { margin-top: 0; }
 .winner p { margin: 6px 0; }
+.candidate-card {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid #d5dae4;
+  border-radius: 8px;
+  background: #fff;
+}
+.candidate-card h2,
+.candidate-card h3 { margin: 4px 0 8px; }
+.candidate-card > p { line-height: 1.5; }
+.score-entry { display: grid; grid-template-columns: minmax(100px, 160px) 1fr; gap: 12px; align-items: end; }
+.score-entry .btn { margin-top: 0; }
+.privacy-note { margin: 16px 0 28px; }
+.candidate-position {
+  margin: 20px 0;
+  padding: 16px;
+  border: 1px solid #d5dae4;
+  border-radius: 8px;
+}
+.candidate-position legend { padding: 0 8px; font-weight: 700; }
+.candidate-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #e1e5ed;
+  border-radius: 6px;
+  font-weight: 400;
+}
+.candidate-option input {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--blue);
+}
+.candidate-option > span { display: grid; gap: 4px; }
+.candidate-bio,
+.candidate-proposal { line-height: 1.45; }

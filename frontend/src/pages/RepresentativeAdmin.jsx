@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { adminLogin, finalizeElectionSection, logout } from "../api";
+import Logo from "../components/Logo";
 
 export default function RepresentativeAdmin() {
   const [username, setUsername] = useState("");
@@ -47,8 +48,8 @@ export default function RepresentativeAdmin() {
   return (
     <main className="page">
       <section className="card selection-card">
-        <div className="logo">ASTU</div>
-        <p className="eyebrow">Electoral board</p>
+        <Logo className="login-logo" />
+        <p className="eyebrow">Administrator</p>
         <h1>Finalize class representatives</h1>
         {!authenticated ? (
           <form onSubmit={signIn}>

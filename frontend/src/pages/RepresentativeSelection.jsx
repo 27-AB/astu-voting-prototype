@@ -6,6 +6,7 @@ import {
   startElectionAssessment,
   submitElectionRegistration,
 } from "../api";
+import Logo from "../components/Logo";
 
 export default function RepresentativeSelection() {
   const [status, setStatus] = useState(null);
@@ -96,7 +97,7 @@ export default function RepresentativeSelection() {
   return (
     <main className="page page-wide">
       <section className="card selection-card">
-        <div className="logo">ASTU</div>
+        <Logo className="selection-logo" />
         <p className="eyebrow">Class representative selection</p>
         <h1>Section {status.sectionId}</h1>
         <p className="muted">

@@ -16,7 +16,12 @@ export const DEMO_ACCOUNTS = [
   { ugr_id: 'UGR/0004/15', name: 'Chala Bekele', cgpa: 2.15, department: 'Chemical Engineering', cafeteria_active: false, expected_status: 'Rejected (Both reasons)' },
   { ugr_id: 'UGR/0005/15', name: 'Bethlehem Alemu', cgpa: 3.0, department: 'Electrical & Computer Engineering', cafeteria_active: true, expected_status: 'Rejected (CGPA exactly 3.0)' },
   { ugr_id: 'UGR/0006/15', name: 'Demo Male Applicant', cgpa: 3.55, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' },
-  { ugr_id: 'UGR/0007/15', name: 'Demo Female Applicant', cgpa: 3.42, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' }
+  { ugr_id: 'UGR/0007/15', name: 'Demo Female Applicant', cgpa: 3.42, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' },
+  { ugr_id: 'UGR/0008/15', name: 'Demo Male At Cutoff', cgpa: 3.00, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Rejected (male CGPA must be above 3.00)' },
+  { ugr_id: 'UGR/0009/15', name: 'Demo Male Above Cutoff', cgpa: 3.01, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' },
+  { ugr_id: 'UGR/0010/15', name: 'Demo Female At Cutoff', cgpa: 2.74, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Rejected (female CGPA must be above 2.74)' },
+  { ugr_id: 'UGR/0011/15', name: 'Demo Female Above Cutoff', cgpa: 2.75, department: 'Software Engineering', cafeteria_active: true, expected_status: 'Eligible' },
+  { ugr_id: 'UGR/0012/15', name: 'Demo Student Without Cafeteria', cgpa: 3.80, department: 'Software Engineering', cafeteria_active: false, expected_status: 'Rejected (No active cafeteria access)' }
 ];
 
 export async function getDb() {
@@ -99,6 +104,22 @@ function initializeTables(db) {
       FOREIGN KEY (candidate_id) REFERENCES candidates(id)
     );
 
+    CREATE TABLE IF NOT EXISTS candidate_judge_scores (
+      candidate_id INTEGER NOT NULL,
+      judge_username TEXT NOT NULL,
+      score REAL NOT NULL CHECK (score >= 0 AND score <= 20),
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (candidate_id, judge_username),
+      FOREIGN KEY (candidate_id) REFERENCES candidates(id),
+      FOREIGN KEY (judge_username) REFERENCES admin_users(username)
+    );
+
+    CREATE TABLE IF NOT EXISTS poll_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      is_open INTEGER NOT NULL CHECK (is_open IN (0, 1)),
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS announcements (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
@@ -174,6 +195,9 @@ function initializeTables(db) {
   if (!assessmentColumns.has('answer_key_json')) {
     db.run("ALTER TABLE election_assessment_attempts ADD COLUMN answer_key_json TEXT NOT NULL DEFAULT '{}'");
   }
+  db.run('INSERT OR IGNORE INTO poll_settings (id, is_open, updated_at) VALUES (1, 1, ?)', [
+    new Date().toISOString()
+  ]);
 }
 
 function seedIfEmpty(db) {
@@ -243,6 +267,34 @@ function seedElectionDemoRecords(db) {
         has_zero_disciplinary_flags, library_checkins, campus_event_checkins
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `, profile);
+  }
+
+  const demoProfiles = [
+    ['UGR/0008/15', 'M', 'SE-2A', 91.25, 1, 4, 3],
+    ['UGR/0009/15', 'M', 'SE-2A', 91.50, 1, 4, 3],
+    ['UGR/0010/15', 'F', 'SE-2A', 90.25, 1, 4, 3],
+    ['UGR/0011/15', 'F', 'SE-2A', 90.50, 1, 4, 3],
+    ['UGR/0012/15', 'F', 'SE-2A', 92.00, 1, 4, 3]
+  ];
+  for (const profile of demoProfiles) {
+    db.run(`
+      INSERT OR IGNORE INTO election_student_records (
+        student_id, gender, section_id, attendance_pct,
+        has_zero_disciplinary_flags, library_checkins, campus_event_checkins
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `, profile);
+  }
+
+  db.run("UPDATE admin_users SET role = 'disabled' WHERE username = 'judge'");
+  for (const [username, role] of [
+    ['sab_president', 'judge_sab_president'],
+    ['sab_vice_president', 'judge_sab_vice_president']
+  ]) {
+    db.run('INSERT OR IGNORE INTO admin_users (username, password_hash, role) VALUES (?,?,?)', [
+      username,
+      bcrypt.hashSync('judge123', 10),
+      role
+    ]);
   }
 }
 

@@ -112,6 +112,38 @@ export async function finalizeElectionSection(sectionId) {
   );
 }
 
+export async function getPollStatus() {
+  return request("/api/poll/status");
+}
+
+export async function updatePollStatus(isOpen) {
+  return request("/api/admin/poll/status", "POST", { isOpen }, "admin_token");
+}
+
+export async function getAdminElectionResults() {
+  return request("/api/admin/results", "GET", null, "admin_token");
+}
+
+export async function judgeLogin(username, password) {
+  const data = await request("/api/judge/login", "POST", { username, password });
+  save("judge_token", data.token);
+  save("judge_role", data.role);
+  return data;
+}
+
+export async function getJudgeCandidates() {
+  return request("/api/judge/candidates", "GET", null, "judge_token");
+}
+
+export async function submitJudgeScore(candidateId, score) {
+  return request(
+    `/api/judge/candidates/${candidateId}/score`,
+    "POST",
+    { score },
+    "judge_token",
+  );
+}
+
 export async function requestToken() {
   if (USE_MOCK) {
     await wait();
@@ -146,7 +178,11 @@ export async function castVote(token, candidate_id) {
     mockVotes[candidate_id] = (mockVotes[candidate_id] || 0) + 1;
     return { message: "Vote recorded" };
   }
-  return request("/api/vote", "POST", { token, candidate_id });
+  return request(
+    "/api/vote",
+    "POST",
+    { token, ...(Array.isArray(candidate_id) ? { votes: candidate_id } : { candidate_id }) },
+  );
 }
 
 export async function getAnnouncements() {

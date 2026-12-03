@@ -15,6 +15,7 @@ import {
 } from './db.js';
 import {
   calculateTotalScore,
+  calculateCandidateFinalScore,
   createAssessment,
   isStudentEligible,
   scoreAssessmentAnswers,
@@ -135,8 +136,39 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
     res.status(401).json({ error: 'Admin login required' });
     return;
   }
+  if (!['admin', 'electoral_board'].includes(session.role)) {
+    res.status(403).json({ error: 'Administrator access required' });
+    return;
+  }
   (req as any).adminUser = session;
   next();
+}
+
+function requireJudgeAuth(req: Request, res: Response, next: NextFunction) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Judge login required' });
+    return;
+  }
+  const token = authHeader.split(' ')[1];
+  const session = adminSessions.get(token);
+  if (!session || Date.now() - session.createdAt > SESSION_TTL_MS) {
+    adminSessions.delete(token);
+    res.status(401).json({ error: 'Judge login required' });
+    return;
+  }
+  if (!['judge_sab_president', 'judge_sab_vice_president'].includes(session.role)) {
+    res.status(403).json({ error: 'Judge access required' });
+    return;
+  }
+  (req as any).adminUser = session;
+  next();
+}
+
+function isPollOpen(): boolean {
+  return executeQueryOne<{ is_open: number }>(
+    'SELECT is_open FROM poll_settings WHERE id = 1'
+  )?.is_open === 1;
 }
 
 function loadElectionProfile(studentId: string): ElectionProfile | null {
@@ -594,33 +626,27 @@ app.post('/api/login', rateLimiter(15, 60000), (req: Request, res: Response) => 
 // GET /api/eligibility
 app.get('/api/eligibility', requireStudentAuth, (req: Request, res: Response) => {
   const ugr_id = (req as any).studentUgrId as string;
-
-  const student = executeQueryOne<StudentRecord>(
-    'SELECT ugr_id, cgpa FROM registrar_students WHERE ugr_id = ?',
-    [ugr_id]
-  );
-  if (!student) {
+  const profile = loadElectionProfile(ugr_id);
+  if (!profile) {
     res.status(404).json({ error: 'Student record not found' });
     return;
   }
 
-  const cafeteria = executeQueryOne<CafeteriaRecord>(
-    'SELECT is_active FROM cafeteria_records WHERE ugr_id = ?',
-    [ugr_id]
-  );
   const registry = executeQueryOne<{ has_received_token: number }>(
     'SELECT has_received_token FROM voter_registry WHERE ugr_id = ?',
     [ugr_id]
   );
 
   const hasReceivedToken = registry?.has_received_token === 1;
-  const isCafeteriaActive = cafeteria?.is_active === 1;
-  const gpaOk = student.cgpa > 3.0; // exactly 3.00 is rejected
-  const isEligible = gpaOk && isCafeteriaActive;
+  const isCafeteriaActive = profile.isCafeteriaUser;
+  const gpaThreshold = profile.gender === 'M' ? 3.0 : 2.74;
+  const gpaOk = profile.cgpa > gpaThreshold;
+  const isEligible = isStudentEligible(profile);
 
   let reason: string | null = null;
-  if (!gpaOk && !isCafeteriaActive) reason = 'CGPA is below 3.0 and no active cafeteria access';
-  else if (!gpaOk) reason = 'CGPA is below 3.0';
+  const belowThresholdReason = `CGPA must be above ${gpaThreshold.toFixed(2)} for ${profile.gender === 'M' ? 'male' : 'female'} students`;
+  if (!gpaOk && !isCafeteriaActive) reason = `${belowThresholdReason} and no active cafeteria access`;
+  else if (!gpaOk) reason = belowThresholdReason;
   else if (!isCafeteriaActive) reason = 'No active cafeteria access';
 
   res.json({
@@ -633,17 +659,8 @@ app.get('/api/eligibility', requireStudentAuth, (req: Request, res: Response) =>
 // POST /api/token
 app.post('/api/token', requireStudentAuth, rateLimiter(5, 60000), (req: Request, res: Response) => {
   const ugr_id = (req as any).studentUgrId as string;
-
-  const student = executeQueryOne<StudentRecord>(
-    'SELECT cgpa FROM registrar_students WHERE ugr_id = ?',
-    [ugr_id]
-  );
-  const cafeteria = executeQueryOne<CafeteriaRecord>(
-    'SELECT is_active FROM cafeteria_records WHERE ugr_id = ?',
-    [ugr_id]
-  );
-
-  if (!student || !cafeteria) {
+  const profile = loadElectionProfile(ugr_id);
+  if (!profile) {
     res.status(404).json({ error: 'Student records not found' });
     return;
   }
@@ -655,7 +672,7 @@ app.post('/api/token', requireStudentAuth, rateLimiter(5, 60000), (req: Request,
     [ugr_id]
   );
 
-  if (student.cgpa <= 3.0 || cafeteria.is_active !== 1) {
+  if (!isStudentEligible(profile)) {
     res.status(403).json({ error: 'You are not eligible to vote' });
     return;
   }
@@ -691,12 +708,21 @@ app.get('/api/candidates', (_req: Request, res: Response) => {
   res.json(candidates);
 });
 
+app.get('/api/poll/status', (_req: Request, res: Response) => {
+  res.json({ isOpen: isPollOpen() });
+});
+
 // POST /api/vote  (no login: the token is the proof)
 app.post('/api/vote', rateLimiter(20, 60000), (req: Request, res: Response) => {
   const { token, candidate_id, votes } = req.body || {};
 
   if (!token || typeof token !== 'string' || !token.trim()) {
     res.status(400).json({ error: 'Token is missing' });
+    return;
+  }
+
+  if (!isPollOpen()) {
+    res.status(403).json({ error: 'Voting is closed' });
     return;
   }
 
@@ -784,7 +810,11 @@ app.post('/api/admin/login', rateLimiter(10, 60000), (req: Request, res: Respons
     [username.trim()]
   );
 
-  if (!admin || !bcrypt.compareSync(password, admin.password_hash)) {
+  if (
+    !admin ||
+    !['admin', 'electoral_board'].includes(admin.role) ||
+    !bcrypt.compareSync(password, admin.password_hash)
+  ) {
     res.status(401).json({ error: 'Invalid admin login' });
     return;
   }
@@ -792,11 +822,128 @@ app.post('/api/admin/login', rateLimiter(10, 60000), (req: Request, res: Respons
   const adminToken = `adm_sess_${crypto.randomBytes(24).toString('hex')}`;
   adminSessions.set(adminToken, { username: admin.username, role: admin.role, createdAt: Date.now() });
 
-  res.json({ token: adminToken });
+  res.json({ token: adminToken, role: admin.role });
+});
+
+app.post('/api/judge/login', rateLimiter(10, 60000), (req: Request, res: Response) => {
+  const { username, password } = req.body || {};
+  if (!username || !password || typeof username !== 'string' || typeof password !== 'string') {
+    res.status(400).json({ error: 'Judge username and password are required' });
+    return;
+  }
+
+  const judge = executeQueryOne<AdminUserRecord>(
+    'SELECT * FROM admin_users WHERE username = ?',
+    [username.trim()]
+  );
+  if (
+    !judge ||
+    !['judge_sab_president', 'judge_sab_vice_president'].includes(judge.role) ||
+    !bcrypt.compareSync(password, judge.password_hash)
+  ) {
+    res.status(401).json({ error: 'Invalid judge login' });
+    return;
+  }
+
+  const judgeToken = `judge_sess_${crypto.randomBytes(24).toString('hex')}`;
+  adminSessions.set(judgeToken, {
+    username: judge.username,
+    role: judge.role,
+    createdAt: Date.now()
+  });
+  res.json({ token: judgeToken, role: judge.role });
+});
+
+app.get('/api/judge/candidates', requireJudgeAuth, (req: Request, res: Response) => {
+  const judge = (req as any).adminUser as { username: string };
+  const candidates = executeQuery<{
+    id: number;
+    name: string;
+    position: string;
+    bio: string;
+    manifesto: string;
+    score: number | null;
+  }>(`
+    SELECT c.id, c.name, c.position, c.bio, c.manifesto, s.score
+    FROM candidates c
+    LEFT JOIN candidate_judge_scores s
+      ON s.candidate_id = c.id AND s.judge_username = ?
+    ORDER BY c.position ASC, c.name ASC
+  `, [judge.username]);
+  res.json(candidates);
+});
+
+app.post('/api/judge/candidates/:id/score', requireJudgeAuth, (req: Request, res: Response) => {
+  if (!isPollOpen()) {
+    res.status(409).json({ error: 'Judge scores are locked while voting is closed' });
+    return;
+  }
+  const candidateId = Number(req.params.id);
+  const { score } = req.body || {};
+  if (!Number.isInteger(candidateId) || candidateId <= 0) {
+    res.status(400).json({ error: 'A valid candidate ID is required' });
+    return;
+  }
+  if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 20) {
+    res.status(400).json({ error: 'Score must be a number from 0 to 20' });
+    return;
+  }
+  if (!executeQueryOne('SELECT id FROM candidates WHERE id = ?', [candidateId])) {
+    res.status(404).json({ error: 'Candidate does not exist' });
+    return;
+  }
+
+  const judge = (req as any).adminUser as { username: string };
+  executeRun(`
+    INSERT INTO candidate_judge_scores (candidate_id, judge_username, score, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(candidate_id, judge_username)
+    DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at
+  `, [candidateId, judge.username, score, new Date().toISOString()]);
+  res.json({ candidateId, score });
+});
+
+app.post('/api/admin/poll/status', requireAdminAuth, (req: Request, res: Response) => {
+  const { isOpen } = req.body || {};
+  if (typeof isOpen !== 'boolean') {
+    res.status(400).json({ error: 'isOpen must be a boolean' });
+    return;
+  }
+  if (!isOpen && isPollOpen()) {
+    const candidateCount = executeQueryOne<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM candidates'
+    )?.count || 0;
+    const incomplete = executeQueryOne<{ count: number }>(`
+      SELECT COUNT(*) AS count
+      FROM candidates c
+      WHERE (
+        SELECT COUNT(*) FROM candidate_judge_scores s
+        WHERE s.candidate_id = c.id
+          AND s.judge_username IN ('sab_president', 'sab_vice_president')
+      ) < 2
+    `)?.count || 0;
+    if (candidateCount === 0 || incomplete > 0) {
+      res.status(409).json({
+        error: candidateCount === 0
+          ? 'Add at least one candidate before closing voting'
+          : `${incomplete} candidate(s) still need scores from both judges`
+      });
+      return;
+    }
+  }
+  executeRun('UPDATE poll_settings SET is_open = ?, updated_at = ? WHERE id = 1', [
+    isOpen ? 1 : 0,
+    new Date().toISOString()
+  ]);
+  res.json({ isOpen });
 });
 
 // POST /api/admin/candidates
 app.post('/api/admin/candidates', requireAdminAuth, (req: Request, res: Response) => {
+  if (!isPollOpen()) {
+    res.status(409).json({ error: 'Reopen voting before changing the candidate list' });
+    return;
+  }
   const { name, position, bio, manifesto } = req.body || {};
   if (!name || !position) {
     res.status(400).json({ error: 'Name and position are required' });
@@ -814,6 +961,10 @@ app.post('/api/admin/candidates', requireAdminAuth, (req: Request, res: Response
 
 // PUT /api/admin/candidates/:id
 app.put('/api/admin/candidates/:id', requireAdminAuth, (req: Request, res: Response) => {
+  if (!isPollOpen()) {
+    res.status(409).json({ error: 'Reopen voting before changing the candidate list' });
+    return;
+  }
   const id = Number(req.params.id);
   const { name, position, bio, manifesto } = req.body || {};
   if (!executeQueryOne('SELECT id FROM candidates WHERE id = ?', [id])) {
@@ -831,12 +982,18 @@ app.put('/api/admin/candidates/:id', requireAdminAuth, (req: Request, res: Respo
     manifesto || '',
     id
   ]);
+  executeRun('DELETE FROM candidate_judge_scores WHERE candidate_id = ?', [id]);
   res.json({ id, name, position, bio: bio || '', manifesto: manifesto || '' });
 });
 
 // DELETE /api/admin/candidates/:id
 app.delete('/api/admin/candidates/:id', requireAdminAuth, (req: Request, res: Response) => {
   const id = Number(req.params.id);
+  if (!isPollOpen()) {
+    res.status(409).json({ error: 'Reopen voting before changing the candidate list' });
+    return;
+  }
+  executeRun('DELETE FROM candidate_judge_scores WHERE candidate_id = ?', [id]);
   executeRun('DELETE FROM votes WHERE candidate_id = ?', [id]); // avoid orphan votes
   executeRun('DELETE FROM candidates WHERE id = ?', [id]);
   res.json({ message: 'Candidate deleted' });
@@ -868,39 +1025,103 @@ app.get('/api/admin/results', requireAdminAuth, (_req: Request, res: Response) =
       SELECT COUNT(*) as count
       FROM registrar_students s
       JOIN cafeteria_records c ON s.ugr_id = c.ugr_id
-      WHERE s.cgpa > 3.00 AND c.is_active = 1
+      JOIN election_student_records e ON e.student_id = s.ugr_id
+      WHERE c.is_active = 1
+        AND ((e.gender = 'M' AND s.cgpa > 3.00) OR (e.gender = 'F' AND s.cgpa > 2.74))
     `)?.count || 0;
 
   const tokensUsed =
     executeQueryOne<{ count: number }>('SELECT COUNT(*) as count FROM tokens WHERE is_used = 1')?.count || 0;
 
-  const candidateResults = executeQuery<{
+  const candidates = executeQuery<{
     id: number;
     name: string;
     position: string;
+    manifesto: string;
     vote_count: number;
   }>(`
-    SELECT c.id, c.name, c.position, COUNT(v.id) as vote_count
+    SELECT c.id, c.name, c.position, c.manifesto, COUNT(v.id) as vote_count
     FROM candidates c
     LEFT JOIN votes v ON c.id = v.candidate_id
     GROUP BY c.id
     ORDER BY c.position ASC, vote_count DESC
   `);
+  const judgeScores = executeQuery<{
+    candidate_id: number;
+    judge_username: string;
+    score: number;
+  }>(`
+    SELECT candidate_id, judge_username, score
+    FROM candidate_judge_scores
+    WHERE judge_username IN ('sab_president', 'sab_vice_president')
+  `);
+  const scoresByCandidate = new Map<number, Map<string, number>>();
+  for (const score of judgeScores) {
+    const scores = scoresByCandidate.get(score.candidate_id) ?? new Map<string, number>();
+    scores.set(score.judge_username, score.score);
+    scoresByCandidate.set(score.candidate_id, scores);
+  }
+  const votesByPosition = new Map<string, number>();
+  for (const candidate of candidates) {
+    votesByPosition.set(
+      candidate.position,
+      (votesByPosition.get(candidate.position) ?? 0) + candidate.vote_count
+    );
+  }
+  const closed = !isPollOpen();
+  const candidateResults = candidates.map((candidate) => {
+    const scores = scoresByCandidate.get(candidate.id);
+    const sabPresidentScore = scores?.get('sab_president') ?? null;
+    const sabVicePresidentScore = scores?.get('sab_vice_president') ?? null;
+    const judgeAverageScore = sabPresidentScore !== null && sabVicePresidentScore !== null
+      ? (sabPresidentScore + sabVicePresidentScore) / 2
+      : null;
+    const positionVotes = votesByPosition.get(candidate.position) ?? 0;
+    const voteShare = positionVotes > 0 ? candidate.vote_count / positionVotes : 0;
+    return {
+      candidate_id: candidate.id,
+      name: candidate.name,
+      position: candidate.position,
+      proposal: candidate.manifesto,
+      votes: candidate.vote_count,
+      voteShare,
+      judgeScores: {
+        sabPresident: sabPresidentScore,
+        sabVicePresident: sabVicePresidentScore
+      },
+      judgeAverageScore,
+      finalScore: closed && judgeAverageScore !== null
+        ? calculateCandidateFinalScore(judgeAverageScore, voteShare)
+        : null
+    };
+  });
+  const scoreComplete = candidateResults.every((candidate) => candidate.judgeAverageScore !== null);
+  const winners = closed && scoreComplete
+    ? [...new Set(candidateResults.map((candidate) => candidate.position))].map((position) => ({
+      position,
+      winner: candidateResults
+        .filter((candidate) => candidate.position === position)
+        .sort((left, right) =>
+          (right.finalScore ?? 0) - (left.finalScore ?? 0) ||
+          right.votes - left.votes ||
+          (right.judgeAverageScore ?? 0) - (left.judgeAverageScore ?? 0) ||
+          left.candidate_id - right.candidate_id
+        )[0]
+    }))
+    : [];
 
   const percent = eligibleVoters > 0 ? Number(((tokensUsed / eligibleVoters) * 100).toFixed(1)) : 0;
 
   res.json({
+    poll: { isOpen: !closed },
     turnout: {
       votes_cast: tokensUsed,
       eligible_voters: eligibleVoters,
       percent
     },
-    results: candidateResults.map((c) => ({
-      candidate_id: c.id,
-      name: c.name,
-      position: c.position,
-      votes: c.vote_count
-    }))
+    scoreComplete,
+    results: candidateResults,
+    winners
   });
 });
 
